@@ -26,6 +26,7 @@ import type {
   WhatsNewResponse,
   BackupsResponse,
   FilesStatus,
+  DeploymentStatus,
   MailStatus,
   MailTestStarted,
   MailPreview,
@@ -213,6 +214,13 @@ export async function fetchFilesStatus(signal?: AbortSignal): Promise<FilesStatu
   const reply = await send('GET', '/api/admin/files', undefined, signal);
   if (reply.status !== 200) fail('/api/admin/files', reply);
   return reply.body as FilesStatus;
+}
+
+/** The Deployment page: live facts about how this install runs (SuperAdmin only; never a secret). */
+export async function fetchDeployment(signal?: AbortSignal): Promise<DeploymentStatus> {
+  const reply = await send('GET', '/api/admin/deployment', undefined, signal);
+  if (reply.status !== 200) fail('/api/admin/deployment', reply);
+  return reply.body as DeploymentStatus;
 }
 
 /** Admin → Storage & email: how email is set up and what the outbox holds (SuperAdmin only; never a secret). */
