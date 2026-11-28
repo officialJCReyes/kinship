@@ -36,7 +36,7 @@ To work on KinShip itself, use the development stack instead: `docker compose -f
 
 ## Inviting people, and locked out?
 
-Admins invite people under **account menu → Admin → Users** by copying a link (see [INSTALL.md](INSTALL.md)); an admin can also make a set-password link for someone who is locked out, and the account shows that an admin set it. A SuperAdmin who is locked out, or anyone when no admin can sign in, uses the command line: there is no email yet, so whoever runs the server can set a new password from the command line. It asks for the password twice (nothing is shown) and signs that account out everywhere:
+Admins invite people under **account menu → Admin → Users** by copying a link (see [INSTALL.md](INSTALL.md)); an admin can also make a set-password link for someone who is locked out, and the account shows that an admin set it. A SuperAdmin who is locked out, or anyone when no admin can sign in, uses the command line: KinShip does not email set-password links yet, so whoever runs the server can set a new password from the command line. It asks for the password twice (nothing is shown) and signs that account out everywhere:
 
 ```sh
 docker compose exec -it api kinship set-password you@example.com
