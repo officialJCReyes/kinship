@@ -24,7 +24,9 @@ const CONFIG: MailConfig = {
   from: 'Hale Family Tree <tree@hale.example>',
   resendApiKey: 're_testkey_1',
 };
-const T0 = new Date('2026-11-28T12:00:00Z');
+// "Now" for the sender: an hour after the real clock, on a whole minute. A queued row is due from the database's own now(), so
+// T0 must never fall before it: a fixed date here passed until the real clock reached it, then every send found nothing due.
+const T0 = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 60 * 60_000);
 const at = (ms: number) => new Date(T0.getTime() + ms);
 
 let t: TestApp;
