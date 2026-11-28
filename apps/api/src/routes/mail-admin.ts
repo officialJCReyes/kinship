@@ -36,7 +36,7 @@ import type { RouteLimit } from './shared.js';
 const GLOBAL_KEY = 'all';
 const DEFAULT_PUBLIC_URL = 'http://localhost:8080';
 
-interface RawStatus {
+export interface RawStatus {
   queued: number;
   failedLastWeek: number;
   lastFailure: { at: string; template: string; error: string | null; final: boolean } | null;
@@ -66,6 +66,12 @@ export function publicUrlWarning(publicUrl: string, configured: boolean): MailSt
   return null;
 }
 
+/** What the outbox holds (counts, the last failure, the last test), as kinship_mail_status() reports it. Also the Deployment page's. */
+export async function readMailStatus(trx: Transaction<Database>): Promise<RawStatus | undefined> {
+  const result = await sql<{ s: RawStatus }>`select public.kinship_mail_status() as s`.execute(trx);
+  return result.rows[0]?.s;
+}
+
 const iso = (value: string | null): string | null => (value === null ? null : new Date(value).toISOString());
 
 export function registerMailAdminRoutes(
@@ -82,10 +88,7 @@ export function registerMailAdminRoutes(
   });
 
   app.get('/api/admin/mail', { config: limit }, async (request): Promise<MailStatus> => {
-    const raw = await request.withTransaction(async (trx) => {
-      const result = await sql<{ s: RawStatus }>`select public.kinship_mail_status() as s`.execute(trx);
-      return result.rows[0]?.s;
-    });
+    const raw = await request.withTransaction(readMailStatus);
     const config = mail?.config ?? { provider: 'off' as const };
     const failure: MailFailure | null =
       raw?.lastFailure && raw.lastFailure.error !== null
