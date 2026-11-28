@@ -98,14 +98,121 @@ KinShip speaks plain HTTP on one port. Put a reverse proxy in front of it for HT
 - Set `PUBLIC_URL` to your `https://` address.
 - Your proxy must pass on the original `Host` header (or send `X-Forwarded-Host`) and should send `X-Forwarded-Proto` and `X-Forwarded-For`. Common proxies do this by default.
 - `TRUST_PROXY` tells KinShip which proxies to believe about those headers. The default trusts private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). If your proxy reaches KinShip from a public address, add that address. Do not set it to `true` if the web port can be reached directly from the internet.
-- If it is wrong you will see it: sign-in cookies are not marked `Secure` over HTTPS, every visitor shares one rate limit, or signing in fails with a "csrf" error.
+- If it is wrong you will see it: sign-in cookies are not marked `Secure` over HTTPS, every visitor shares one rate limit, or signing in fails with a "csrf" error. **Account menu → Deployment** (SuperAdmin only) warns when `PUBLIC_URL` is `https://` but your visit reached KinShip as plain http.
 - **Photo uploads are up to 10 MB**, sent as the request body. KinShip's own web container allows that, but a reverse proxy in front of it may not: nginx and Nginx Proxy Manager refuse bodies over **1 MB** by default, so an upload fails with **413 Request Entity Too Large** before it reaches KinShip. Allow at least 12 MB for your KinShip address (nginx: `client_max_body_size 12m;`; Nginx Proxy Manager: add that line under Advanced; Caddy, Traefik and Cloudflare Tunnel allow it by default, though the free Cloudflare plan stops uploads over 100 MB, which is far above this). If you also let the proxy buffer requests, no change is needed beyond the size.
 
 ## Sending email
 
-Email is optional. Without it KinShip works as before: invitation and set-password links are shown once for you to pass on. To send email, fill in the **Email** section of `.env` (it is commented out in `.env.example`): `MAIL_FROM`, and either `RESEND_API_KEY` for [Resend](https://resend.com) or `SMTP_HOST` (with `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER` and `SMTP_PASSWORD`) for any SMTP server. The key and the password may also come from Docker secrets (`RESEND_API_KEY_FILE`, `SMTP_PASSWORD_FILE`). Links in emails start with `PUBLIC_URL`. Restart KinShip after a change; a setting that is only half there stops it at start, with a message that says what is missing.
+Email is optional. Without it KinShip works as before: invitation and set-password links are shown once for you to pass on.
 
-Then open **Admin → Storage & email** (SuperAdmin only). It shows what KinShip read (a key or a password only as "set"), how many emails are waiting or failed, the last failure with a hint about the usual causes, and **Send test to me**, which sends a test to your own address.
+**What is sent today.** In this version KinShip sends only test emails: **Send test to me** on **Admin → Storage & email**, and the test button on **Admin → Emails** (where a SuperAdmin edits the wording of each email). Invitations, password resets and notices by email come in a later release; until then setting up email changes nothing for anyone else.
+
+### The settings
+
+Everything is in `.env` (the **Email** section of `.env.example`, commented out). Nothing about email is stored in the database, and the key and the password are never shown in the app, returned by the API or written to a log. Restart KinShip after a change (`docker compose up -d`).
+
+| Variable | What it is |
+| --- | --- |
+| `MAIL_PROVIDER` | `resend`, `smtp` or `off`. Optional: KinShip works it out (below). `off` turns email off even when the other settings are there. |
+| `MAIL_FROM` | The sender: `tree@example.com` or `KinShip <tree@example.com>`, on one line. Required once a provider is set. |
+| `RESEND_API_KEY` | Your [Resend](https://resend.com) API key (`re_...`). Or `RESEND_API_KEY_FILE`: the path of a file that holds it. |
+| `SMTP_HOST` | The SMTP server's host name or address only (no `smtp://`, no user, no path). |
+| `SMTP_PORT` | Optional. Default 587, or 465 with `SMTP_SECURE=tls`. |
+| `SMTP_SECURE` | `starttls` (the default: the server must offer STARTTLS, or nothing is sent), `tls` (encrypted from the first byte, usually port 465), or `none` (no encryption; see below). |
+| `SMTP_USER` | The SMTP user name. Optional. |
+| `SMTP_PASSWORD` | The SMTP password. Or `SMTP_PASSWORD_FILE`: the path of a file that holds it. |
+| `PUBLIC_URL` | Not an email setting, but every link and the logo in an email start with it: set it to the address people use. |
+
+**The rules KinShip checks at start.** A setting that is only half there stops the api with `Configuration error:` and a sentence that says what is missing, so you never run with email half set up:
+
+- **Which provider.** With `MAIL_PROVIDER` left out: `RESEND_API_KEY` (or its `_FILE`) means Resend, `SMTP_HOST` means SMTP, neither means "not set up". Both at once is refused: choose one with `MAIL_PROVIDER=resend` or `MAIL_PROVIDER=smtp`.
+- **`MAIL_FROM`** is required once a provider is set, and must be one address, or a name and an address.
+- **Resend** needs the key, as one word.
+- **SMTP:** `SMTP_USER` and `SMTP_PASSWORD` go together: set both, or neither (a relay that needs no sign-in).
+- **`SMTP_SECURE=none` with `SMTP_USER` is refused**: the password would cross the network in clear. `none` without a user and password is allowed, for a relay on a network you trust, and the api log warns about it at every start.
+- A variable and its `_FILE` form together are refused (set one), and so is a value that still starts with `change-me`.
+- **Certificates are always checked.** There is no setting to turn the check off.
+
+### With Resend
+
+1. In Resend, **add and verify your sending domain first** (Resend → Domains; it gives you DNS records to add). Until the domain is verified, Resend refuses every message.
+2. Make an API key that can send (Resend → API Keys).
+3. In `.env`:
+
+   ```sh
+   MAIL_FROM=Hale Family Tree <tree@hale.example>
+   RESEND_API_KEY=re_your_key_here
+   ```
+
+KinShip talks to Resend's HTTPS API (`api.resend.com`), through `HTTPS_PROXY` if you set one.
+
+### With an SMTP server
+
+Your own mail server, your email host's SMTP service, or a relay. In `.env`:
+
+```sh
+MAIL_FROM=Hale Family Tree <tree@hale.example>
+SMTP_HOST=smtp.hale.example
+SMTP_PORT=587
+SMTP_SECURE=starttls
+SMTP_USER=tree@hale.example
+SMTP_PASSWORD=your-smtp-password
+```
+
+For a provider that uses port 465, set `SMTP_SECURE=tls` (the port follows). For a relay on your own network that needs no password: `SMTP_SECURE=none` and no `SMTP_USER` or `SMTP_PASSWORD`.
+
+**A server with a private certificate** (a home lab, a company's own certificate authority) cannot be used with `starttls` or `tls` yet: KinShip trusts only the usual public authorities, and there is no setting to turn the check off. See [#292](https://github.com/officialJCReyes/kinship/issues/292).
+
+### Keeping the key or the password in a Docker secret
+
+Instead of the value in `.env`, put it in a file and give KinShip the file's path with the `_FILE` variable. Next to `compose.yml`:
+
+```sh
+mkdir -p secrets
+printf '%s' 'your-smtp-password' > secrets/smtp_password
+sudo chown 1000:1000 secrets/smtp_password && chmod 600 secrets/smtp_password   # the api runs as user 1000
+```
+
+Then a `compose.override.yml` next to `compose.yml` (Docker Compose reads it by itself, and an update that replaces `compose.yml` leaves it alone):
+
+```yaml
+services:
+  api:
+    secrets:
+      - smtp_password
+secrets:
+  smtp_password:
+    file: ./secrets/smtp_password
+```
+
+and in `.env`, instead of `SMTP_PASSWORD=...`:
+
+```sh
+SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+```
+
+The same works for `RESEND_API_KEY_FILE`. KinShip reads the file once at start; a final line break in it is ignored.
+
+### Check it: Send test to me
+
+Sign in as the SuperAdmin and open **Admin → Storage & email**. **Send test to me** sends a test email to **your own account's address** (never anyone else's), and the page shows within about half a minute whether it went. You can send 5 tests in 15 minutes, and 20 an hour for the whole install.
+
+The same card shows what KinShip read from `.env` (a key or a password only as "set"), the sender, `PUBLIC_URL` (with a warning when it is still the default, or plain `http://` on an address that is not this computer), how many emails are **waiting to be sent**, how many **failed in the last 7 days**, the **last failure** and the **last test**.
+
+A failure shows the provider's own words, cleaned: any key, password and email address in them is taken out, and they are cut at 300 characters. When KinShip recognises the usual cause it adds one plain sentence of advice: for Resend, a sending domain that is not verified, a key that is wrong or cannot send, or no connection to Resend; for SMTP, a user name or password the server refused, a certificate it could not check, a server that would not start encryption, or a server it could not reach (refused, not found or timed out).
+
+### When the provider is down
+
+Every email waits in an outbox in the database first, and the api sends it from there, so a slow or broken provider never slows KinShip down.
+
+- A send that fails is **tried again: 7 attempts in all, waiting 1 minute, 5 minutes, 15 minutes, 1 hour, 3 hours and 6 hours** between them (about 10 hours). After the last one the email counts as failed and shows as the last failure.
+- A refusal that can never succeed (the provider says so) fails at once, without retries.
+- An email whose link stops working before it can be sent is cancelled, never sent late.
+- **A restart loses nothing**: what was waiting is sent once the api is back.
+- **Delivery is at least once.** If the api dies in the middle of a send, the email is sent again later, so in that rare case someone can get it twice (with Resend the duplicate is dropped).
+- The text of an email is deleted from the outbox once it is sent, failed or cancelled; the rest of the row goes after 30 days.
+
+### The logo in emails
 
 Every email shows the KinShip logo, loaded from `PUBLIC_URL/email/logo.png` (the web container serves it without sign-in; it is the only image in an email, and there is no tracking pixel). While `PUBLIC_URL` is `localhost`, mail apps such as Gmail cannot load it and show the word "KinShip" instead. That is harmless.
 
@@ -115,7 +222,7 @@ Sign in as a SuperAdmin or Family Admin, open the account menu (your name, top r
 
 ## Lost your password
 
-The sign-in page says "Forgot your password? Ask an admin for a set-password link." (KinShip sends no email yet.)
+The sign-in page says "Forgot your password? Ask an admin for a set-password link." (KinShip does not email set-password links yet.)
 
 **Anyone who is not a SuperAdmin:** ask an admin. On **Admin → Users**, **Set-password link** makes a 24-hour link for that account (a Family Admin can do this for Members and Users; a SuperAdmin for anyone but themselves). Using it signs the account out everywhere, and the account's **My settings** page shows that an admin set the password.
 

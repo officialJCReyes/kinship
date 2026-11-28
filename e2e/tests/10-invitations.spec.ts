@@ -109,6 +109,7 @@ test('the invitee opens it in a second browser, accepts, and lands signed in as 
   await expect(page.getByRole('button', { name: 'Delete person' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Account menu' }).click();
   await expect(page.getByRole('menuitem', { name: 'Admin' })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Deployment' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.goto('/admin/users');
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();

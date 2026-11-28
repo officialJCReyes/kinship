@@ -12,6 +12,9 @@
 //     is cancelled, never sent late.
 //   * Privacy: the subject and body are cleared the moment a row is sent, given up or cancelled (the table's CHECK insists);
 //     finished rows are deleted after 30 days. Errors are cleaned (clean-error.ts) before they are stored.
+//   * One clock: every time the outbox stores or compares (due, held, expired, finished) is the api's, never the database's
+//     now(). Queueing passes this service's clock to kinship_mail_enqueue() (0027) and the sender compares with the same clock,
+//     so skew between the api and the database cannot make a just-queued message look not due.
 //   * Waking: callers `kick()` after their transaction commits, so a message goes within a second or two; the job runner's
 //     minute tick picks up retries and anything a kick missed.
 //
@@ -300,7 +303,7 @@ export function createMailService(options: MailServiceOptions): MailService {
       checkQueuedMail(mail);
       const result = await sql<{ id: string }>`
         select public.kinship_mail_enqueue(${mail.template}, ${mail.to}, ${mail.toUserId}, ${mail.subject}, ${mail.text},
-                                           ${mail.html}, ${mail.expiresAt ?? null}) as id`.execute(db);
+                                           ${mail.html}, ${mail.expiresAt ?? null}, ${clock()}) as id`.execute(db);
       const id = result.rows[0]?.id;
       if (!id) throw new Error('the outbox did not return an id');
       return id;

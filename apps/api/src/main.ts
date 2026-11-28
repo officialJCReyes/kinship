@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { buildApp } from './app.js';
-import { ConfigError, loadConfig, scrubSecretsFromEnv } from './config.js';
+import { ConfigError, loadConfig, scrubSecretsFromEnv, secretTexts } from './config.js';
 import { passphraseProblem } from './backup/crypto.js';
 import { prepareSetupToken, scheduleSessionCleanup } from './auth/startup.js';
 import { createAppDb } from './db.js';
@@ -140,7 +140,8 @@ async function main(): Promise<void> {
   // public release list through HTTPS_PROXY when that is set (ADR 0015), and sends nothing about this installation.
   const viaProxy = useProxyFromEnv();
   const checker = createUpdateChecker({ db: config.db, version: version.version, log: backupCtx.log, viaProxy });
-  const jobs = createJobRunner(backupCtx.log);
+  // The runner keeps each job's last error for the Deployment page, with every configured secret and the database host taken out.
+  const jobs = createJobRunner(backupCtx.log, { secrets: secretTexts(config), hosts: [config.db.host] });
   jobs.register({ name: 'backups', run: (now) => scheduler.tick(now) });
   jobs.register(checker.job);
   jobs.register(
@@ -197,6 +198,7 @@ async function main(): Promise<void> {
     backups: { scheduler, dir: config.backup.dir, restore },
     files,
     mail,
+    jobs,
     publicUrl: config.publicUrl,
     updates: { checker, docs: loadBundledDocs() },
     sessions: { idleSeconds: config.sessionIdleSeconds, maxSeconds: config.sessionMaxSeconds },

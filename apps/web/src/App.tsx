@@ -19,6 +19,7 @@ import { AdminEmailsPage } from './pages/AdminEmailsPage.js';
 import { AdminStoragePage } from './pages/AdminStoragePage.js';
 import { AdminUpdatesPage } from './pages/AdminUpdatesPage.js';
 import { AdminUsersPage } from './pages/AdminUsersPage.js';
+import { DeploymentPage } from './pages/DeploymentPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { LinkPage } from './pages/LinkPage.js';
 import { RelationshipPage } from './pages/RelationshipPage.js';
@@ -195,6 +196,7 @@ export function App() {
             <Route path="/people/:id" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/about" element={<AboutPage />} />
+            <Route path="/deployment" element={<DeploymentPage />} />
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<Navigate to="/admin/users" replace />} />
               <Route path="users" element={<AdminUsersPage />} />

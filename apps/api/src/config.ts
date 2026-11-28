@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
 import { parseFileKey } from './files/key.js';
+import { secretForms } from './mail/clean-error.js';
 
 export interface DbConfig {
   host: string;
@@ -398,4 +399,25 @@ export function scrubSecretsFromEnv(env: Record<string, string | undefined> = pr
     delete env[name];
     delete env[`${name}_FILE`];
   }
+}
+
+/**
+ * Every configured secret, in every form an error text could carry it (as written and base64; the file key also as hex; the SMTP
+ * user and password as an AUTH string), longest first. For cleaning text that is kept in memory and shown on the Deployment page.
+ */
+export function secretTexts(config: Config): string[] {
+  const forms = new Set<string>();
+  const add = (values: string[]) => values.forEach((value) => forms.add(value));
+  add(secretForms({ key: config.db.ownerPassword }));
+  add(secretForms({ key: config.db.appPassword }));
+  add(secretForms({ key: config.backup.passphrase }));
+  if (config.files.key) {
+    add(secretForms({ key: config.files.key.toString('base64') }));
+    add(secretForms({ key: config.files.key.toString('hex') }));
+  }
+  if (config.mail.provider === 'resend') add(secretForms({ key: config.mail.resendApiKey }));
+  if (config.mail.provider === 'smtp') {
+    add(secretForms({ user: config.mail.smtp.user, password: config.mail.smtp.password }));
+  }
+  return [...forms].sort((a, b) => b.length - a.length);
 }

@@ -28,6 +28,8 @@ import { registerBackupRoutes } from './routes/backups.js';
 import { registerFilesAdminRoutes } from './routes/files-admin.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerMailAdminRoutes } from './routes/mail-admin.js';
+import { registerDeploymentRoutes } from './routes/deployment.js';
+import type { JobRunner } from './jobs/runner.js';
 import type { MailService } from './mail/outbox.js';
 import type { FilesService } from './files/state.js';
 import type { BackupService } from './routes/backups.js';
@@ -62,6 +64,8 @@ export interface AppOptions {
   updates?: UpdatesService;
   /** Sending email (ADR 0041). Without it, email is "not set up". */
   mail?: MailService;
+  /** The api's job runner, for each job's last run on the Deployment page. Without it the page lists no jobs. */
+  jobs?: Pick<JobRunner, 'records'>;
   /** PUBLIC_URL: what links in emails start with (default http://localhost:8080). */
   publicUrl?: string;
   /** Connected as the app role. */
@@ -363,6 +367,19 @@ export function buildApp(options: AppOptions): FastifyInstance {
         publicUrl: options.publicUrl ?? 'http://localhost:8080',
         limiters,
         testRequestsPerMinute: options.mailTestRequestsPerMinute ?? 10,
+      }),
+    );
+    // Own scope: SuperAdmin only, never cached. Reads what the services above already know; adds no source of secrets.
+    void routes.register(async (deployment) =>
+      registerDeploymentRoutes(deployment, limit, {
+        version,
+        webVersion: () => web.version,
+        publicUrl: options.publicUrl ?? 'http://localhost:8080',
+        trustProxy: options.trustProxy ?? false,
+        files: options.files,
+        backups: options.backups,
+        mail: options.mail,
+        jobs: options.jobs,
       }),
     );
     // Own scope: the update routes check their own roles (SuperAdmin, and for What's new any admin) and are never cached.

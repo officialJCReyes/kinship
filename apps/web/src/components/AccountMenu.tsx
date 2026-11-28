@@ -115,6 +115,11 @@ export function AccountMenu({ user }: { user: AuthUser }) {
               {t('account.menu.admin')}
             </Link>
           ) : null}
+          {user.role === 'superadmin' ? (
+            <Link role="menuitem" className="menu-item" to="/deployment">
+              {t('account.menu.deployment')}
+            </Link>
+          ) : null}
           <Link role="menuitem" className="menu-item" to="/about">
             {t('account.menu.about')}
           </Link>

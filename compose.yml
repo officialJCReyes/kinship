@@ -40,6 +40,7 @@ services:
 
   api:
     image: ghcr.io/officialjcreyes/kinship-api:${KINSHIP_VERSION:-0.3.0} # x-release-please-version
+    # Every setting, email included (MAIL_FROM, RESEND_API_KEY or SMTP_*), comes from .env: see .env.example and INSTALL.md.
     env_file: .env
     environment:
       # Always the db service below, whatever .env says.

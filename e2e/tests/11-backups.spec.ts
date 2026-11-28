@@ -2,8 +2,8 @@
 // Journey 11: backups. The SuperAdmin opens Admin > Backups, backs up now, sees the backup pass its test, downloads it with their
 // password again, changes the schedule; opens Admin > Storage & email (Photos and files, and email "Not set up", with no secret
 // anywhere on the page); opens Admin > Emails (the list, the invitation preview in a sandboxed frame, a live error, save and
-// reset); a Member cannot see or use any of it; the command line lists and checks the backup, and nothing secret
-// reached the api log. Adds no sign-in. Fictional Hale-style data only.
+// reset); opens Account menu > Deployment (every card, the app role safe, no secret anywhere); a Member cannot see or use any of
+// it; the command line lists and checks the backup, and nothing secret reached the api log. Adds no sign-in. Fictional Hale-style data only.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAccount } from '../support/accounts.js';
@@ -155,6 +155,66 @@ test('Storage & email shows Photos and files and that email is not set up, with 
   }
 });
 
+test('Deployment shows how the install runs, live, with the app role safe and no secret anywhere', async ({
+  adminPage: page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('menuitem', { name: 'Deployment' }).click();
+  await expect(page).toHaveURL(/\/deployment$/);
+  await expect(page.getByRole('heading', { name: 'Deployment', level: 1 })).toBeVisible();
+  for (const name of [
+    'Versions',
+    'Address and proxy',
+    'Database',
+    'Photos and files',
+    'Backups',
+    'Email',
+    'Update check',
+    'Jobs inside the api',
+    'How it runs',
+  ]) {
+    await expect(page.getByRole('region', { name }), name).toBeVisible();
+  }
+  const status = (name: string) => page.locator(`[data-status="${name}"]`);
+  await expect(status('app-role')).toHaveText(
+    'Safe: KinShip connects as a role that owns no tables and cannot bypass row-level security.',
+  );
+  await expect(page.getByRole('region', { name: 'Database' }).getByText(/^\d+(\.\d+)*$/)).toBeVisible();
+  await expect(status('files')).toHaveText('On');
+  await expect(status('backup-passphrase')).toHaveText('Set');
+  // The e2e stack sets no mail provider.
+  await expect(status('mail')).toHaveText('Not set up');
+  const versions = page.getByRole('region', { name: 'Versions' });
+  const version = await (await page.request.get('/api/version')).json();
+  await expect(versions.getByText(version.version, { exact: true }).first()).toBeVisible();
+
+  // No secret of this stack is on the page or in the answer, in any form, and nothing of the database's address.
+  const env = readFileSync(join(WORK_DIR, '.env'), 'utf8');
+  const secrets = ['DB_OWNER_PASSWORD', 'DB_APP_PASSWORD', 'BACKUP_PASSPHRASE', 'FILE_ENCRYPTION_KEY'].map(
+    (name) => new RegExp(`^${name}=(.*)$`, 'm').exec(env)?.[1]?.trim() ?? '',
+  );
+  expect(secrets.every((secret) => secret.length >= 16)).toBe(true);
+  const answer = await (await page.request.get('/api/admin/deployment')).text();
+  const html = await page.content();
+  for (const secret of secrets) {
+    expect(html).not.toContain(secret);
+    expect(answer).not.toContain(secret);
+  }
+  expect(answer).not.toMatch(/postgres(ql)?:\/\//);
+  expect(JSON.parse(answer).database).not.toHaveProperty('host');
+
+  // At phone width the page never scrolls sideways, and its links keep the 36 px tap size.
+  await page.setViewportSize({ width: 360, height: 800 });
+  try {
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    const link = page.getByRole('link', { name: 'Status and test: Admin → Storage & email' });
+    expect((await link.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(36);
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
+});
+
 test('Emails lists the templates, previews the invitation in a sandboxed frame, and saves and resets the wording', async ({
   adminPage: page,
 }) => {
@@ -240,6 +300,15 @@ test('a Member cannot see or use any of it', async ({ page, adminApi }) => {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   }
+  // Deployment: no menu item, a plain "only the SuperAdmin" page, and 403 from the API.
+  await page.goto('/deployment');
+  await expect(page.locator('[data-status="forbidden"]')).toHaveText(
+    'Only the SuperAdmin can see how KinShip is deployed.',
+  );
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await expect(page.getByRole('menuitem', { name: 'About KinShip' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Deployment' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   for (const path of [
     '/api/admin/backups',
     '/api/admin/backups/settings',
@@ -247,6 +316,7 @@ test('a Member cannot see or use any of it', async ({ page, adminApi }) => {
     '/api/admin/files',
     '/api/admin/mail/templates',
     '/api/admin/mail/templates/invitation',
+    '/api/admin/deployment',
   ]) {
     expect((await page.request.get(path)).status(), path).toBe(403);
   }

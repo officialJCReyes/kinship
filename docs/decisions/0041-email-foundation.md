@@ -90,6 +90,17 @@ environment once read, like the other secrets. Nothing about mail settings is st
     - Resend: domain not verified, key refused, no connection;
     - SMTP: sign-in refused, certificate not trusted, STARTTLS missing, no connection.
 
+### One clock for the outbox (migration 0027)
+
+Every time the outbox stores or compares (due, held, expired, finished, pruned) is the api's clock, never the database's
+`now()`. In 0026 `kinship_mail_enqueue()` let a new row take `next_attempt_at` and `created_at` from `now()` while the sender
+compared them with the time the api passed it. Two clocks: skew between the hosts could hold a just-queued email back until
+the next tick, and the tests, which pass a fixed time, broke for good once the real date passed it (#298). 0027 replaces the
+function with one that takes the time as an argument (required: a null is refused, never replaced by `now()`), and the service
+passes its own clock. The 7-argument form is dropped rather than kept: 0026 is in no release. The outbox tests run twice, with
+the real clock a year before and a year after the time they pass. `kinship_mail_status()` still counts "failed in the last 7
+days" from the database's `now()`: it only shapes a number on a page, and seconds of skew do not change it.
+
 ### Backups leave the outbox rows out
 The table is in every dump, but its rows are not. This covers the encrypted archives and the plain pre-upgrade copy, both
 using `--exclude-table-data`. The backup manifest counts the outbox as empty, and a restore clears it as it clears
@@ -269,6 +280,47 @@ DNA stay private.
   aside: it needs a form post into the frame and its own nginx block. Journey 11 checks both the header and that the
   email's heading is drawn at its own size.
 - The UI around the email is translated; the email's own text is the API's and is not in `en.ts`.
+
+Known gaps, left for [#297](https://github.com/officialJCReyes/kinship/issues/297) ("Emails tab polish"): choosing another
+template drops an unsaved draft without asking, and there is no per-field reset button although the API takes `?field=`.
+
+### The Deployment page (53c)
+
+The account menu's **Deployment** page shows how this install runs, live. SuperAdmin only: the menu item is hidden for
+everyone else, the page shows them a plain "only the SuperAdmin" message, and `GET /api/admin/deployment` answers them 403
+(401 signed out). Never cached.
+
+- **Where the facts come from.** Only from what the api already has: the version info About uses (and the web version the
+  web container last reported), `PUBLIC_URL` and `TRUST_PROXY` from the config, the files service (`refresh()`, as
+  `GET /api/admin/files`), the backup scheduler's `status()`, the mail service's config and `kinship_mail_status()` (as
+  `GET /api/admin/mail`), the update settings, and the job runner. It adds no new source that reads secrets.
+- **What it shows.** Versions (web, api, schema, build, build date); `PUBLIC_URL` and whether proxy headers are trusted (off,
+  every address, or a list; the list itself is not shown); the Postgres version (the number only, "18.1", not the build
+  text) and one yes or no with a sentence: the app role is safe when it is not a superuser, has no `BYPASSRLS`, and owns no
+  relation in the `public` schema and cannot become the owner of one (`pg_has_role(..., 'MEMBER')`); photos and files
+  (state, key id, files folder); backups (on or off, folder, schedule, passphrase set, missing or unusable); email
+  (provider, sender, waiting and failed in 7 days); the update check (on or off); and each job's last run.
+- **Warnings it already had a way to tell.** `PUBLIC_URL` still the default, or plain `http://` on an address that is not
+  this computer (the same test as Storage & email). And: `PUBLIC_URL` is `https://` but this very request reached the api as
+  plain http. That is exactly the test the session cookie uses for its `Secure` flag (`request.protocol`), which INSTALL.md
+  already names as the sign of a wrong `TRUST_PROXY`; nothing new is guessed.
+- **The app role check fails closed.** It runs in a transaction of its own; any error answers "not known, treated as not
+  safe", never "safe".
+- **What it never shows or returns.** No key, password or passphrase (only "set" or "missing"), no database host, port, name
+  or role name, no connection string, no SMTP host, user or Resend key, no environment, and no path but the files and backups
+  folders. The API test sets fake values for every secret (and a connection string and a database host) and checks that none
+  appears in the answer or the log.
+- **The job record.** The runner did not record runs, so it now keeps, **in memory only**, each job's last start, last end and
+  the error its last run ended with. No table: a restart starts again from "not run yet", and two api containers each show
+  their own. The jobs tick every minute, so a run that found nothing due counts as a run that ended well; "error" means the
+  job threw. The error text is cleaned before it is kept: a URL carrying a user name or password goes whole, the database
+  host is replaced, then the mail cleaner removes every configured secret (database passwords, backup passphrase, file key,
+  Resend key, SMTP password, in their base64 forms too), every email address and control characters, and cuts at 300
+  characters.
+- **How it runs.** A short static section that is true: three containers (web, api, db), only web published on 8080 as plain
+  http behind your own proxy, migrations at start by the owner role, and the jobs inside the api. The mockup's request-flow
+  diagram and its untrue lines (Postgres 16, S3, map tiles, Cloudflare, `DATABASE_URL`, a daily job at 8:00) are not used.
+- Every status sentence is an element of its own with stable text (`data-status`), so a test matches it exactly.
 
 ## Consequences
 - An install with no mail settings runs as before. The two new tables exist and stay empty.
