@@ -4,6 +4,10 @@ Notes for upgrading from one release to the next, newest first. Read the section
 
 ## Unreleased (will become 0.4.0)
 
+### Database: migration 0027 lets the outbox keep one clock (nothing to do)
+
+Migration 0027 replaces one database function, the one that queues an email, so that it takes the time from KinShip instead of from the database. No table and no data change; an email already waiting keeps its times. It only matters if the database's clock and the api's clock disagree, which before 0027 could hold back a just-queued email until the next minute.
+
 ### Database: migration 0026 adds the email outbox (nothing to do)
 
 Migration 0026 adds two empty tables, `mail_outbox` and `mail_template_overrides`. No existing data changes, and nothing changes for you until you set up email (all of it optional; see "Sending email" in INSTALL.md and "Email" in `.env.example`). The new **Admin → Storage & email** tab (SuperAdmin) shows whether email works and sends you a test; the **Photos and files** card moved there from Admin → Backups. Without email settings KinShip works exactly as before. A backup carries the template text an admin changed, but never queued email (the outbox rows are left out on purpose: a queued email can hold a one-time link).
@@ -34,7 +38,7 @@ An empty result means nothing was kept aside. For each row that is there, open t
 docker compose exec db psql -U kinship -d kinship -c "DELETE FROM people_surname_particle_leftover WHERE person_id = '<id>';"
 ```
 
-The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0026.tar.enc` from 0.3.0); it still holds both columns.
+The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0027.tar.enc` from 0.3.0); it still holds both columns.
 
 ## 0.3.0
 

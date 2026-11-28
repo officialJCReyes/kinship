@@ -90,6 +90,17 @@ environment once read, like the other secrets. Nothing about mail settings is st
     - Resend: domain not verified, key refused, no connection;
     - SMTP: sign-in refused, certificate not trusted, STARTTLS missing, no connection.
 
+### One clock for the outbox (migration 0027)
+
+Every time the outbox stores or compares (due, held, expired, finished, pruned) is the api's clock, never the database's
+`now()`. In 0026 `kinship_mail_enqueue()` let a new row take `next_attempt_at` and `created_at` from `now()` while the sender
+compared them with the time the api passed it. Two clocks: skew between the hosts could hold a just-queued email back until
+the next tick, and the tests, which pass a fixed time, broke for good once the real date passed it (#298). 0027 replaces the
+function with one that takes the time as an argument (required: a null is refused, never replaced by `now()`), and the service
+passes its own clock. The 7-argument form is dropped rather than kept: 0026 is in no release. The outbox tests run twice, with
+the real clock a year before and a year after the time they pass. `kinship_mail_status()` still counts "failed in the last 7
+days" from the database's `now()`: it only shapes a number on a page, and seconds of skew do not change it.
+
 ### Backups leave the outbox rows out
 The table is in every dump, but its rows are not. This covers the encrypted archives and the plain pre-upgrade copy, both
 using `--exclude-table-data`. The backup manifest counts the outbox as empty, and a restore clears it as it clears
