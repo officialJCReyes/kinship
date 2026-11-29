@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Journey 11: backups. The SuperAdmin opens Admin > Backups, backs up now, sees the backup pass its test, downloads it with their
 // password again, changes the schedule; opens Admin > Storage & email (Photos and files, and email set up as SMTP to the e2e
-// catcher, a test sent to the SuperAdmin and read from the catcher, with no secret anywhere on the page); opens Admin > Emails (the list, the invitation preview in a sandboxed frame, a live error, save and
-// reset); opens Account menu > Deployment (every card, the app role safe, no secret anywhere); a Member cannot see or use any of
-// it; the command line lists and checks the backup, and nothing secret reached the api log. Adds no sign-in. Fictional Hale-style data only.
+// catcher, a test sent to the SuperAdmin and read from the catcher, with no secret anywhere on the page); opens Admin > Emails
+// (the list, the invitation preview in a sandboxed frame, a live error, save and reset, and a test of it read from the
+// catcher); opens Account menu > Deployment (every card, the app role safe, no secret anywhere); a Member cannot see or use any
+// of it; the command line lists and checks the backup, and nothing secret reached the api log. Adds no sign-in. Fictional
+// Hale-style data only.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAccount } from '../support/accounts.js';
@@ -270,9 +272,14 @@ test('Emails lists the templates, previews the invitation in a sandboxed frame, 
   await expect(editor.getByText('Reset. New emails use KinShip’s default text.', { exact: true })).toBeVisible();
   await expect(subject).toHaveValue('{inviter} invited you to the {tree} tree');
 
-  // The e2e stack sets no mail provider: the test button says why it cannot be pressed.
-  await expect(editor.getByRole('button', { name: 'Send test to me' })).toBeDisabled();
-  await expect(editor.getByText('Set up email first', { exact: false })).toBeVisible();
+  // Email is set up in the e2e stack (step 54b): the test of this template goes to the SuperAdmin and reaches the catcher.
+  const seen = caughtSoFar();
+  await editor.getByRole('button', { name: 'Send test to me' }).click();
+  await expect(
+    editor.getByText('Test queued. Storage & email shows whether it was sent.', { exact: true }),
+  ).toBeVisible();
+  const test = await nextMail(ADMIN.email, seen);
+  expect(test.subject).toContain('invited you');
 
   // At phone width the page never scrolls sideways, every button keeps its 36 px tap size, and the phone preview fits.
   await page.setViewportSize({ width: 360, height: 800 });
