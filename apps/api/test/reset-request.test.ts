@@ -127,7 +127,14 @@ describe('every address gets the same answer', () => {
     for (let i = 0; i < 4; i += 1) await ask('member@example.com');
     const over = await ask('member@example.com');
     expect(fingerprint(over)).toEqual(fingerprint(before));
-    expect((await settle()).length).toBe(3); // 3 an hour per address
+    const sent = await settle();
+    // 3 an hour per address: exactly 3 emails were queued. Each new request replaces the link before it, so an earlier email
+    // still waiting when the next request came is cancelled (its link died); how many went depends on that timing.
+    const rows = await outbox(s.t);
+    expect(rows).toHaveLength(3);
+    expect(rows.filter((r) => r.status === 'sent')).toHaveLength(sent.length);
+    expect(rows.filter((r) => r.status !== 'sent').every((r) => r.status === 'cancelled')).toBe(true);
+    expect(rows.at(-1)?.status).toBe('sent'); // the newest link always goes
   });
 
   it('is the same when email is off, and when sign-in is by single sign-on only', async () => {
