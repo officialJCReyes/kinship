@@ -107,6 +107,8 @@ Email is optional. Without it KinShip works as before: invitation and set-passwo
 
 **What is sent.** With email set up, KinShip sends:
 
+- **Invitations**, when **Send by email** is ticked in **Invite user** (it is, by default, once email is set up). See "Inviting people".
+- **Password reset links**, when someone uses **Forgot password?** on the sign-in page. See "Lost your password".
 - **"Your password was changed"** to the account's owner whenever its password changes: by the owner, with a set-password link, or with `kinship set-password`. Not when the tree is set up or an invitation is accepted (that is the first password). It is a security notice and cannot be turned off. Its **Secure my account** button signs the account out everywhere, locks it, and emails a 1-hour link to choose a new password (see "Lost your password").
 - **Test emails:** **Send test to me** on **Admin → Storage & email**, and the test button on **Admin → Emails** (where a SuperAdmin edits the wording of each email).
 
@@ -223,15 +225,21 @@ Every email shows the KinShip logo, loaded from `PUBLIC_URL/email/logo.png` (the
 
 ## Inviting people
 
-Sign in as a SuperAdmin or Family Admin, open the account menu (your name, top right) and choose **Admin**, then **Invite user**. Enter their email address, choose a role, and optionally a person on the tree who has no account yet. KinShip makes a link to copy and send yourself (it sends no email). The link works once, lasts 7 days and is shown only once; if you lose it, make a new one (that cancels the old). Whoever opens it chooses a password and is signed in. An account linked to nobody can be linked later under **Admin → Users → Link to a person**.
+Sign in as a SuperAdmin or Family Admin, open the account menu (your name, top right) and choose **Admin**, then **Invite user**. Enter their email address, choose a role, optionally a person on the tree who has no account yet, and optionally a short note. The link works once and lasts 7 days. Whoever opens it chooses a password and is signed in. An account linked to nobody can be linked later under **Admin → Users → Link to a person**.
+
+- **With email set up**, **Send by email** is ticked: KinShip emails the invitation (your name, the role and what it allows, the person if any, and your note) and does not show you the link. **Admin → Users** shows the invitation as **Sent by email**, with the state of the email: waiting, sent, or **Email failed** (the reason is on **Admin → Storage & email**). **Resend** sends a new email with a new link (the link in the earlier email stops working).
+- **Without email**, or with the box unticked, KinShip makes a link to copy and send yourself; Users shows it as **Link shown once**. It is shown only once.
+- Either way, **Make a new link** shows a fresh link to copy (it cancels the old one, emailed or not), and **Revoke** cancels it.
 
 ## Lost your password
 
-The sign-in page says "Forgot your password? Ask an admin for a set-password link." (KinShip does not email set-password links yet.)
+**Forgot password?** The sign-in page has a **Forgot password?** link when email is set up and signing in is not by single sign-on only (single sign-on comes later in 0.4; until then only email counts). It asks for the email address and always answers the same thing, "If that address has an account, a reset link is on its way", whether or not the address has an account, so it tells nobody who has one. An enabled account with a password gets a link that works once for **1 hour**; asking again cancels the earlier link, and so does an admin's set-password link (only one reset or set-password link per account is open at a time). Requests are limited quietly (3 an hour per address, 10 every 15 minutes per network address, 100 an hour for the whole server); past a limit the page answers the same but nothing is sent. Without email the sign-in page says "Forgot your password? Ask an admin for a set-password link." as before.
 
-**Anyone who is not a SuperAdmin:** ask an admin. On **Admin → Users**, **Set-password link** makes a 24-hour link for that account (a Family Admin can do this for Members and Users; a SuperAdmin for anyone but themselves). Using it signs the account out everywhere, and the account's **My settings** page shows that an admin set the password.
+Someone can spend an address's 3 requests an hour, or cancel an admin's open set-password link, by asking for resets for that address. Nothing else happens to the account; the admin makes another link.
 
-**An account locked by "Secure my account"** (the button in the "password changed" email): any new password unlocks it, from the 1-hour link that button emailed, an admin's set-password link, or the command below. Until then it cannot sign in, and the sign-in page says "wrong password" as for any wrong password.
+**Anyone who is not a SuperAdmin, or with no email:** ask an admin. On **Admin → Users**, **Set-password link** makes a 24-hour link for that account (a Family Admin can do this for Members and Users; a SuperAdmin for anyone but themselves). Using it signs the account out everywhere, and the account's **My settings** page shows that an admin set the password.
+
+**An account locked by "Secure my account"** (the button in the "password changed" email): the page asks before it does anything, and only **Yes, secure my account** signs the account out everywhere, locks it and emails a 1-hour reset link to the account's own address. Any new password unlocks it, from that link, an admin's set-password link, or the command below. Until then it cannot sign in, and the sign-in page says "wrong password" as for any wrong password. If the reset email does not arrive (or email is down), an admin makes a set-password link; if the locked account is the only SuperAdmin, whoever runs the server uses the command below, which needs no email.
 
 **A SuperAdmin who is locked out** (the only admin of a family always is one): whoever runs the server sets a new password from the command line; it asks twice, shows nothing, signs that account out everywhere and unlocks it. It works with email off too:
 
