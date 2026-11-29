@@ -87,7 +87,8 @@ export async function flowSetup(
 /** The token of the /invite#, /reset# or /secure# link in a sent email's text (and checks the html has the same link). */
 export function linkIn(mail: OutgoingMail | undefined, page: 'invite' | 'reset' | 'secure'): string {
   if (!mail) throw new Error('no email');
-  const pattern = new RegExp(`${PUBLIC_URL.replace(/[.]/g, '\\.')}/${page}#([A-Za-z0-9_-]{43})`);
+  const escaped = PUBLIC_URL.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  const pattern = new RegExp(`${escaped}/${page}#([A-Za-z0-9_-]{43})`);
   const match = pattern.exec(mail.text);
   if (!match?.[1]) throw new Error(`no /${page}# link in the email: ${mail.subject}`);
   if (mail.html !== null && !mail.html.includes(`${PUBLIC_URL}/${page}#${match[1]}`))
