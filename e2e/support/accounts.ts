@@ -31,7 +31,13 @@ export async function createAccount(
 ): Promise<Account> {
   const invited = await admin.post('/api/admin/invitations', {
     headers: HEADERS,
-    data: { email: input.email, role: input.role, ...(input.personId ? { personId: input.personId } : {}) },
+    // Email is set up in the e2e stack, so ask for the show-once link explicitly: this helper needs the token.
+    data: {
+      email: input.email,
+      role: input.role,
+      sendEmail: false,
+      ...(input.personId ? { personId: input.personId } : {}),
+    },
   });
   expect(invited.status(), 'invite through the API').toBe(201);
   const { token } = (await invited.json()) as { token: string };

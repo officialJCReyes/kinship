@@ -17,6 +17,28 @@ export const PROJECT = 'kinship-e2e';
 export const PORT = Number(process.env['E2E_PORT'] ?? 18090);
 export const BASE_URL = `http://127.0.0.1:${PORT}`;
 export const IMAGE_VERSION = 'e2e';
+/** Where the SMTP catcher writes what it catches (one JSON file per message), and the port it listens on. */
+export const MAIL_DIR = join(E2E_ROOT, '.stack-mail');
+export const SMTP_PORT = Number(process.env['E2E_SMTP_PORT'] ?? 18025);
+/** The address the api's container sends mail to: the host, through Docker's host gateway (see startStack). */
+export const SMTP_HOST_NAME = 'host.docker.internal';
+
+/**
+ * Where on this machine the catcher listens so the api's container can reach it: the gateway of Docker's default bridge
+ * (172.17.0.1 on Linux, which is what host-gateway resolves to). Docker Desktop has no such address on the host; there
+ * host.docker.internal reaches the host's loopback, so 127.0.0.1 is used.
+ */
+export function catcherListenAddress(): string {
+  const result = spawnSync(
+    'docker',
+    ['network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}'],
+    {
+      encoding: 'utf8',
+    },
+  );
+  const gateway = result.status === 0 ? result.stdout.trim() : '';
+  return /^\d+\.\d+\.\d+\.\d+$/.test(gateway) ? gateway : '127.0.0.1';
+}
 
 function compose(args: string[], options: { input?: string; allowFailure?: boolean } = {}): string {
   const result = spawnSync('docker', ['compose', '--project-name', PROJECT, '--project-directory', WORK_DIR, ...args], {
@@ -76,7 +98,24 @@ export function startStack(): void {
   let env = readFileSync(join(REPO_ROOT, '.env.example'), 'utf8');
   for (const [key, value] of Object.entries(settings))
     env = env.replace(new RegExp(`^${key}=.*$`, 'm'), `${key}=${value}`);
+  // Email is set up (step 54b): SMTP to the catcher on the host, unencrypted and with no user, as .env.example allows for a
+  // relay on a trusted network. These are commented out in .env.example, so they are added at the end.
+  env += [
+    '',
+    '# e2e: email goes to the SMTP catcher on the test host (e2e/support/smtp-catcher.ts).',
+    'MAIL_FROM=KinShip e2e <tree@hale.example>',
+    `SMTP_HOST=${SMTP_HOST_NAME}`,
+    `SMTP_PORT=${SMTP_PORT}`,
+    'SMTP_SECURE=none',
+    '',
+  ].join('\n');
   writeFileSync(join(WORK_DIR, '.env'), env);
+  // The one addition to the shipped compose.yml: the name host.docker.internal for the host (Docker Desktop has it already;
+  // on Linux it needs host-gateway). Compose reads compose.override.yml from the project folder on its own. No image changes.
+  writeFileSync(
+    join(WORK_DIR, 'compose.override.yml'),
+    ['services:', '  api:', '    extra_hosts:', `      - "${SMTP_HOST_NAME}:host-gateway"`, ''].join('\n'),
+  );
   compose(['down', '--volumes', '--remove-orphans'], { allowFailure: true });
   compose(['up', '-d', '--wait', '--wait-timeout', '240']);
   // The tests never talk to GitHub: the daily update check is switched off from the start (the switch is a setting in the
