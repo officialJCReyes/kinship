@@ -65,7 +65,7 @@ import { forgeBackup, readJson, writeJson } from './helpers/forge.js';
 import { realMigrationsDir } from './helpers/migrations-dir.js';
 import { addTestPhoto, setUpFilesFolder } from './helpers/photos.js';
 import type { TestPhoto } from './helpers/photos.js';
-import { testConfig, testTools } from './helpers/pg-tools.js';
+import { sizeSlack, testConfig, testTools } from './helpers/pg-tools.js';
 
 const PASS = 'a long backup passphrase for tests';
 const CHEAP = { N: 2 ** 4, r: 8, p: 1 };
@@ -326,7 +326,10 @@ describe('what stops a restore with photos, with nothing changed', () => {
     expect(failure.kind).toBe('disk_space');
     expect(failure.message).toContain(`${here} bytes in the safety copy`);
     expect(failure.message).toContain(`${inBackup} in the unpacked backup`);
-    expect(failure.message).toContain(`the database, which is ${size} bytes`);
+    // The restore measures the database again a moment after the read above, and the two can differ (pg_database_size counts a
+    // cache file Postgres rewrites at will; #230, fixed the same way in backup-restore.test.ts by #258).
+    const reported = Number(/the database, which is (\d+) bytes/.exec(failure.message)?.[1]);
+    expect(Math.abs(reported - size)).toBeLessThanOrEqual(sizeSlack(size));
     expect(failure.message).toMatch(/and 1000 are available/);
   }, 180_000);
 });
