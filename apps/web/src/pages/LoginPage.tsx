@@ -3,11 +3,13 @@ import { SOURCE_URL } from '@kinship/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { Link } from 'react-router';
 import { ApiError, fetchVersion } from '../api.js';
 import { useLogin } from '../auth.js';
 import { CardHeader } from '../components/LogoMark.js';
 import { Field } from '../components/Field.js';
 import { t } from '../i18n.js';
+import { useResetByEmail } from '../lib/auth-options.js';
 
 function loginErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -26,6 +28,8 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const login = useLogin();
+  // "Forgot password?" links to /forgot only when the server says a reset email can be sent (email set up, no SSO only).
+  const { resetByEmail } = useResetByEmail();
   const version = useQuery({ queryKey: ['api', 'version'], queryFn: ({ signal }) => fetchVersion(signal) });
 
   const onSubmit = (event: FormEvent) => {
@@ -66,7 +70,13 @@ export function LoginPage() {
           {login.isPending ? t('login.submitting') : t('login.submit')}
         </button>
       </form>
-      <p className="muted small">{t('login.forgot')}</p>
+      {resetByEmail ? (
+        <p className="small forgot-link">
+          <Link to="/forgot">{t('login.forgotLink')}</Link>
+        </p>
+      ) : (
+        <p className="muted small">{t('login.forgot')}</p>
+      )}
       <p className="muted small login-footer">
         {t('login.footer', { version: version.data?.version ?? __WEB_VERSION__ })} ·{' '}
         <a href={SOURCE_URL} target="_blank" rel="noopener">

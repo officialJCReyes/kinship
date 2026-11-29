@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Journey 11: backups. The SuperAdmin opens Admin > Backups, backs up now, sees the backup pass its test, downloads it with their
-// password again, changes the schedule; opens Admin > Storage & email (Photos and files, and email "Not set up", with no secret
-// anywhere on the page); opens Admin > Emails (the list, the invitation preview in a sandboxed frame, a live error, save and
-// reset); opens Account menu > Deployment (every card, the app role safe, no secret anywhere); a Member cannot see or use any of
-// it; the command line lists and checks the backup, and nothing secret reached the api log. Adds no sign-in. Fictional Hale-style data only.
+// password again, changes the schedule; opens Admin > Storage & email (Photos and files, and email set up as SMTP to the e2e
+// catcher, a test sent to the SuperAdmin and read from the catcher, with no secret anywhere on the page); opens Admin > Emails
+// (the list, the invitation preview in a sandboxed frame, a live error, save and reset, and a test of it read from the
+// catcher); opens Account menu > Deployment (every card, the app role safe, no secret anywhere); a Member cannot see or use any
+// of it; the command line lists and checks the backup, and nothing secret reached the api log. Adds no sign-in. Fictional
+// Hale-style data only.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAccount } from '../support/accounts.js';
 import { createPerson } from '../support/api.js';
-import { password, surname, uniq } from '../support/data.js';
+import { ADMIN, password, surname, uniq } from '../support/data.js';
 import { expect, test } from '../support/fixtures.js';
-import { WORK_DIR, apiExec, apiLog, webLog } from '../support/stack.js';
+import { caughtSoFar, nextMail } from '../support/mail.js';
+import { SMTP_HOST_NAME, SMTP_PORT, WORK_DIR, apiExec, apiLog, webLog } from '../support/stack.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -108,7 +111,7 @@ test('the schedule and retention can be changed, and are kept', async ({ adminPa
   await expect(again.getByLabel('Time zone')).toHaveValue('Europe/Berlin');
 });
 
-test('Storage & email shows Photos and files and that email is not set up, with no secret anywhere', async ({
+test('Storage & email shows Photos and files and the SMTP email set-up, sends a test, with no secret anywhere', async ({
   adminPage: page,
 }) => {
   await page.goto('/admin/backups');
@@ -121,15 +124,19 @@ test('Storage & email shows Photos and files and that email is not set up, with 
   await expect(page).toHaveURL(/\/admin\/storage$/);
   await expect(page.getByRole('heading', { name: 'Storage & email', level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Photos and files' }).getByText(/Photos are on/)).toBeVisible();
-  // The e2e stack sets no mail provider: the card says so, and the test button cannot be pressed.
+  // The e2e stack sends email by SMTP to the catcher on the test host, unencrypted and with no user (step 54b).
   const mail = page.getByRole('region', { name: 'Email' });
-  await expect(mail.getByText('Not set up', { exact: true })).toBeVisible();
-  await expect(mail.getByRole('link', { name: /How to set up email/ })).toHaveAttribute(
-    'href',
-    /INSTALL\.md#sending-email$/,
+  await expect(mail.locator('[data-status="mail-provider"]')).toHaveText(
+    `SMTP ${SMTP_HOST_NAME}:${SMTP_PORT}, not encrypted`,
   );
-  await expect(mail.getByRole('button', { name: 'Send test to me' })).toBeDisabled();
-  await expect(mail.getByText('Set up email first', { exact: false })).toBeVisible();
+  await expect(mail.getByRole('link', { name: /How to set up email/ })).toHaveCount(0);
+  await expect(mail.getByText('KinShip e2e <tree@hale.example>', { exact: true })).toBeVisible();
+  // "Send test to me" works, and the test reaches the catcher.
+  const seen = caughtSoFar();
+  await mail.getByRole('button', { name: 'Send test to me' }).click();
+  await expect(mail.getByText(/^The test was sent\./)).toBeVisible({ timeout: 20_000 });
+  const test = await nextMail(ADMIN.email, seen);
+  expect(test.subject).toMatch(/test/i);
 
   // No secret of this stack is on the page or in the status, in any form.
   const env = readFileSync(join(WORK_DIR, '.env'), 'utf8');
@@ -183,8 +190,8 @@ test('Deployment shows how the install runs, live, with the app role safe and no
   await expect(page.getByRole('region', { name: 'Database' }).getByText(/^\d+(\.\d+)*$/)).toBeVisible();
   await expect(status('files')).toHaveText('On');
   await expect(status('backup-passphrase')).toHaveText('Set');
-  // The e2e stack sets no mail provider.
-  await expect(status('mail')).toHaveText('Not set up');
+  // The e2e stack sends email by SMTP to the catcher (step 54b).
+  await expect(status('mail')).toHaveText('SMTP');
   const versions = page.getByRole('region', { name: 'Versions' });
   const version = await (await page.request.get('/api/version')).json();
   await expect(versions.getByText(version.version, { exact: true }).first()).toBeVisible();
@@ -265,9 +272,14 @@ test('Emails lists the templates, previews the invitation in a sandboxed frame, 
   await expect(editor.getByText('Reset. New emails use KinShip’s default text.', { exact: true })).toBeVisible();
   await expect(subject).toHaveValue('{inviter} invited you to the {tree} tree');
 
-  // The e2e stack sets no mail provider: the test button says why it cannot be pressed.
-  await expect(editor.getByRole('button', { name: 'Send test to me' })).toBeDisabled();
-  await expect(editor.getByText('Set up email first', { exact: false })).toBeVisible();
+  // Email is set up in the e2e stack (step 54b): the test of this template goes to the SuperAdmin and reaches the catcher.
+  const seen = caughtSoFar();
+  await editor.getByRole('button', { name: 'Send test to me' }).click();
+  await expect(
+    editor.getByText('Test queued. Storage & email shows whether it was sent.', { exact: true }),
+  ).toBeVisible();
+  const test = await nextMail(ADMIN.email, seen);
+  expect(test.subject).toContain('invited you');
 
   // At phone width the page never scrolls sideways, every button keeps its 36 px tap size, and the phone preview fits.
   await page.setViewportSize({ width: 360, height: 800 });

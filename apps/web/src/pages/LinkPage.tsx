@@ -14,13 +14,14 @@ import { Loading } from '../components/States.js';
 import { t } from '../i18n.js';
 import { errorMessage } from '../lib/errors.js';
 import { forgetFragmentToken, takeFragmentToken } from '../lib/fragment-token.js';
+import { formatMomentWithTime } from '../lib/timestamps.js';
 
 /** A failed call: the API's reason when it gave one, and "cannot reach the server" when there was no answer at all. */
 const problem = (error: unknown): string =>
   error instanceof ApiError ? errorMessage(error) : t('common.cannotReachApi');
 
 /** The one screen for any link that does not work: unknown, expired, used, revoked or missing look the same. */
-function InvalidLink() {
+export function InvalidLink() {
   return (
     <section className="card narrow">
       <CardHeader>
@@ -36,7 +37,9 @@ function InvalidLink() {
 
 /**
  * /invite and /reset: both open the same page, which shows what the link is (the server says which) and takes a password.
- * Works with nobody signed in. On success the new session is the browser's session and the home page opens.
+ * Works with nobody signed in. On load it only looks the link up (POST /api/links/lookup, which changes nothing); only the
+ * form's submit uses it. On success the new session is the browser's session and the home page opens: accepting a link starts
+ * a session without a sign-in.
  */
 export function LinkPage() {
   // Read once, at once: this also removes the token from the address bar.
@@ -85,6 +88,8 @@ export function LinkPage() {
   }
 
   const link: LinkLookup = lookup.data;
+  // A "Secure my account" link opens only at /secure, which asks before it does anything.
+  if (link.kind === 'secure') return <InvalidLink />;
   const askName = link.kind === 'invite' && link.person === null;
   const tooShort = password.length < MIN_PASSWORD_LENGTH;
   const mismatch = password !== again;
@@ -141,7 +146,12 @@ export function LinkPage() {
           ) : null}
         </>
       ) : (
-        <p>{t('linkPage.resetBody', { name: link.displayName })}</p>
+        <>
+          <p>{t('linkPage.resetBody', { name: link.displayName })}</p>
+          <p className="muted link-expiry">
+            {t('linkPage.resetUntil', { time: formatMomentWithTime(link.expiresAt) })}
+          </p>
+        </>
       )}
       <form onSubmit={(event) => void onSubmit(event)} noValidate>
         {askName ? (

@@ -118,6 +118,30 @@ export const en = {
   'login.invalidCredentials': 'The email or password is not correct.',
   'login.rateLimited': 'Too many attempts. Try again in {minutes} minute(s).',
   'login.forgot': 'Forgot your password? Ask an admin for a set-password link.',
+  'login.forgotLink': 'Forgot password?',
+  'forgot.title': 'Forgot your password?',
+  'forgot.intro':
+    'Enter the email address you sign in with. If it has an account, we send it a link to choose a new password.',
+  'forgot.submit': 'Send reset link',
+  'forgot.back': 'Back to sign in',
+  'forgot.sentTitle': 'Check your email',
+  'forgot.sent': 'If that address has an account, a reset link is on its way.',
+  'forgot.sentHelp':
+    'The link works for 1 hour. Look in your spam folder too. If nothing arrives, ask an admin of your tree for a set-password link.',
+  'secure.title': 'Secure your account',
+  'secure.intro':
+    'This signs your account out on every device and locks it, so nobody can sign in with the current password. Then a link to choose a new password is sent to your account’s email address.',
+  'secure.notYou': 'Use this if you did not change your password yourself.',
+  'secure.confirm': 'Yes, secure my account',
+  'secure.working': 'Securing…',
+  'secure.cancel': 'No, go to sign in',
+  'secure.doneTitle': 'Your account is secured',
+  'secure.done': 'Your account was signed out everywhere and locked. Nobody can sign in with the old password.',
+  'secure.emailed':
+    'A link to choose a new password is on its way to your account’s email address. It works for 1 hour.',
+  'secure.notEmailed': 'KinShip could not send the email with a new link right now.',
+  'secure.adminHelp':
+    'If the email does not arrive, an admin of your tree can make a set-password link for you. The person who runs the server can also set a new password.',
   'login.footer': 'KinShip {version}',
 
   'setup.title': 'Welcome to KinShip',
@@ -700,6 +724,17 @@ export const en = {
   'users.action.newLink': 'Make a new link',
   'users.action.newLinkFor': 'Make a new link for {name}',
   'users.action.revoke': 'Revoke',
+  'users.action.resend': 'Resend',
+  'users.action.resendFor': 'Send the invitation to {name} again by email',
+  'users.resent': 'The invitation was sent again to {email}. The earlier email’s link no longer works.',
+  'users.delivery.email': 'Sent by email',
+  'users.delivery.shown': 'Link shown once',
+  'users.mail.waiting': 'Email waiting to be sent',
+  'users.mail.sent': 'Email sent',
+  'users.mail.failed': 'Email failed',
+  'users.mail.cancelled': 'Email cancelled',
+  'users.mail.failedWhy': 'See why on Storage & email',
+  'users.mail.failedAsk': 'The SuperAdmin can see why on Storage & email.',
   'users.action.revokeFor': 'Revoke the link for {name}',
   'users.action.setPassword': 'Set-password link',
   'users.action.setPasswordFor': 'Make a set-password link for {name}',
@@ -772,7 +807,15 @@ export const en = {
   'users.unlink.confirm': 'Unlink account',
   'users.unlink.done': '{name} is no longer linked to a person.',
   'invite.title': 'Invite a user',
-  'invite.intro': 'This makes a link you send yourself. KinShip sends no email. The link works once and lasts 7 days.',
+  'invite.intro': 'The invitation link works once and lasts 7 days.',
+  'invite.sendEmail': 'Send by email',
+  'invite.sendEmailHelp':
+    'KinShip emails the invitation to this address, with your name, the role, the person and your note. The link is not shown to you.',
+  'invite.showLinkHelp': 'KinShip shows you the link once, and you send it yourself.',
+  'invite.submitEmail': 'Send invitation',
+  'invite.sent': 'Invitation sent to {email}.',
+  'invite.sentHelp':
+    'The Users list shows whether the email went. If it does not arrive, you can send it again or make a link to give them yourself.',
   'invite.email': 'Email address',
   'invite.emailInvalid': 'Enter a valid email address.',
   'invite.role': 'Role',
@@ -787,7 +830,7 @@ export const en = {
   'link.titleInvite': 'Invitation link for {email}',
   'link.titleReset': 'Set-password link for {name}',
   'link.introInvite':
-    'Send this link to {email}. It works once and stops working on {date}. KinShip does not send it for you.',
+    'Send this link to {email} yourself: KinShip did not email it. It works once and stops working on {date}.',
   'link.introReset':
     'Give this link to {name}. With it they choose a new password. It works once and stops working on {date}.',
   'link.resetWarning':
@@ -832,7 +875,8 @@ export const en = {
   'linkPage.saving': 'Saving…',
   'linkPage.resetTitle': 'Choose a new password',
   'linkPage.resetBody':
-    'An admin made this link for {name}. When you save, you are signed out of every other device and signed in here.',
+    'This link is for {name}’s account. When you save, you are signed out of every other device and signed in here.',
+  'linkPage.resetUntil': 'It works once, until {time}.',
   'settings.password.title': 'Change password',
   'settings.password.current': 'Current password',
   'settings.password.new': 'New password',

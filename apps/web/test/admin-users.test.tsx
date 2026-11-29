@@ -212,12 +212,18 @@ describe('Invite user', () => {
 
     const linkDialog = await screen.findByRole('dialog', { name: 'Invitation link for jordan@hale.example' });
     const body = JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body));
-    expect(body).toEqual({ email: 'Jordan@Hale.example', role: 'user', personId: null, note: 'Welcome!' });
+    expect(body).toEqual({
+      email: 'Jordan@Hale.example',
+      role: 'user',
+      personId: null,
+      note: 'Welcome!',
+      sendEmail: false,
+    });
     expect((within(linkDialog).getByLabelText('Link') as HTMLInputElement).value).toBe(
       `${window.location.origin}/invite#${TOKEN}`,
     );
     expect(linkDialog.textContent).toMatch(/shown only now.*cannot see it again/);
-    expect(linkDialog.textContent).toMatch(/does not send it for you/);
+    expect(linkDialog.textContent).toMatch(/KinShip did not email it/);
 
     // The token is in the dialog and nowhere else: not in the query cache, not in storage, not in any request URL.
     const cached = JSON.stringify(

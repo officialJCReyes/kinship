@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { AccountSummary, LinkCreated, MessageKey } from '@kinship/shared';
+import type { AccountSummary, LinkCreated, MessageKey, OpenLinkSummary } from '@kinship/shared';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import * as api from '../api.js';
@@ -41,8 +41,35 @@ function RowStatus({ account }: { account: AccountSummary }) {
 }
 
 /**
- * Admin → Users. Accounts and invitations that have not been accepted, and what an admin may do about each: invite someone,
- * make a new link (the old one stops working), revoke a link, and make a set-password link for someone locked out. Role
+ * How an open link went out ("Sent by email" or "Link shown once") and, for an email, its state: waiting, sent, email failed
+ * (the reason is on Admin → Storage & email, which only the SuperAdmin sees) or cancelled. Each in its own element, with
+ * fixed text, so a test can read it.
+ */
+function LinkDelivery({ link, superAdmin }: { link: OpenLinkSummary; superAdmin: boolean }) {
+  if (!link.delivery) return null;
+  if (link.delivery === 'shown') {
+    return <div className="muted small-text link-delivery">{t('users.delivery.shown')}</div>;
+  }
+  const state = link.mail ?? 'waiting';
+  return (
+    <>
+      <div className="muted small-text link-delivery">{t('users.delivery.email')}</div>
+      <div className={state === 'failed' ? 'small-text link-mail failed' : 'muted small-text link-mail'}>
+        {t(`users.mail.${state}` as MessageKey)}
+      </div>
+      {state === 'failed' ? (
+        <div className="muted small-text">
+          {superAdmin ? <Link to="/admin/storage">{t('users.mail.failedWhy')}</Link> : t('users.mail.failedAsk')}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Admin → Users. Accounts and invitations that have not been accepted, and what an admin may do about each: invite someone
+ * (by email when it is set up), send an emailed invitation again, make a new link (the old one stops working), revoke a link,
+ * and make a set-password link for someone locked out. Role
  * editing, a Sign-in column, deactivating and deleting accounts are not here yet.
  */
 export function AdminUsersPage() {
@@ -82,6 +109,12 @@ export function AdminUsersPage() {
     }
   };
   const makeNew = (linkId: string, who: string) => run(async () => show(await api.regenerateLink(linkId), who, true));
+  const resend = (linkId: string, email: string) =>
+    run(async () => {
+      await api.resendInvitation(linkId);
+      await refresh();
+      notify('success', t('users.resent', { email }));
+    });
   const makeSetPassword = (account: AccountSummary) =>
     run(async () => show(await api.createSetPasswordLink(account.id), account.displayName ?? account.email, false));
   const revoke = (linkId: string) =>
@@ -132,6 +165,17 @@ export function AdminUsersPage() {
       const reason = link.canManage ? undefined : t('users.cannotManage');
       return (
         <div className="actions wrap">
+          {link.delivery === 'email' ? (
+            <ActionButton
+              small
+              disabled={busy}
+              disabledReason={reason}
+              aria-label={t('users.action.resendFor', { name })}
+              onClick={() => void resend(link.id, account.email)}
+            >
+              {t('users.action.resend')}
+            </ActionButton>
+          ) : null}
           <ActionButton
             small
             disabled={busy}
@@ -364,12 +408,18 @@ export function AdminUsersPage() {
                           : t('users.invitationExpires', { date: formatMoment(account.invitation.expiresAt) })}
                       </div>
                     ) : null}
+                    {account.invitation ? (
+                      <LinkDelivery link={account.invitation} superAdmin={me.role === 'superadmin'} />
+                    ) : null}
                     {account.setPasswordLink ? (
                       <div className="muted small-text">
                         {account.setPasswordLink.expired
                           ? t('users.setPasswordExpired', { date: formatMoment(account.setPasswordLink.expiresAt) })
                           : t('users.setPasswordOpen', { date: formatMoment(account.setPasswordLink.expiresAt) })}
                       </div>
+                    ) : null}
+                    {account.setPasswordLink ? (
+                      <LinkDelivery link={account.setPasswordLink} superAdmin={me.role === 'superadmin'} />
                     ) : null}
                   </td>
                   <td>
@@ -403,6 +453,7 @@ export function AdminUsersPage() {
             setInviting(false);
             show(created, email, false);
           }}
+          onEmailed={() => void refresh()}
         />
       ) : null}
       {linking ? (

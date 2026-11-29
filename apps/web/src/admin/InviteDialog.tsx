@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { INVITATION_NOTE_MAX, ROLES_INVITABLE_BY } from '@kinship/shared';
 import type { AuthUser, InvitationInput, LinkCreated, MessageKey, Person, Role } from '@kinship/shared';
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import * as api from '../api.js';
 import { Dialog } from '../components/Dialog.js';
@@ -9,6 +9,7 @@ import { Field } from '../components/Field.js';
 import { PersonPicker } from '../components/PersonPicker.js';
 import { SelectField } from '../components/SelectField.js';
 import { t } from '../i18n.js';
+import { useAuthOptions } from '../lib/auth-options.js';
 import { errorMessage } from '../lib/errors.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -17,19 +18,25 @@ type InvitableRole = InvitationInput['role'];
 
 /**
  * "Invite user": an email address, a role (only the ones this admin may invite), an optional person who has no account
- * yet, and an optional note. It makes a link to copy; nothing is sent. The response (with the one-time token) goes to the
- * parent through `onCreated` and is not kept here.
+ * yet, and an optional note. When email is set up, "Send by email" is ticked: KinShip emails the link, the answer carries no
+ * token, and this dialog says where it went (`onEmailed`). Unticked, or with email off, it makes a link to copy: the response
+ * (with the one-time token) goes to the parent through `onCreated` and is not kept here.
+ *
+ * Whether email is set up comes from GET /api/auth/options (`resetByEmail`), the one mail flag a Family Admin may read.
  */
 export function InviteDialog({
   me,
   takenPersonIds,
   onCreated,
+  onEmailed,
   onClose,
 }: {
   me: AuthUser;
   /** People who already have an account or an open invitation: they cannot be chosen. */
   takenPersonIds: readonly string[];
   onCreated: (created: LinkCreated, email: string) => void;
+  /** The invitation went by email (the list should refresh; nothing to show). */
+  onEmailed: (email: string) => void;
   onClose: () => void;
 }) {
   const roles = ROLES_INVITABLE_BY[me.role].filter((role): role is InvitableRole => role !== 'superadmin');
@@ -40,6 +47,14 @@ export function InviteDialog({
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const options = useAuthOptions();
+  const mailOn = options.data?.resetByEmail === true;
+  // null: follow the default (ticked when email is set up). The box is shown only when email is set up.
+  const [sendChoice, setSendChoice] = useState<boolean | null>(null);
+  const sendEmail = mailOn && (sendChoice ?? true);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const sendId = useId();
+  const doneButton = useRef<HTMLButtonElement>(null);
 
   const address = email.trim();
   const emailProblem = !EMAIL.test(address);
@@ -57,13 +72,39 @@ export function InviteDialog({
         role: role as InvitableRole,
         personId: person?.id ?? null,
         note: note.trim() === '' ? null : note.trim(),
+        sendEmail,
       });
-      onCreated(created, address.toLowerCase());
+      if ('token' in created) {
+        onCreated(created, address.toLowerCase());
+        return;
+      }
+      setSentTo(address.toLowerCase());
+      setBusy(false);
+      onEmailed(address.toLowerCase());
+      window.setTimeout(() => doneButton.current?.focus(), 0);
     } catch (failure) {
       setError(failure);
       setBusy(false);
     }
   };
+
+  if (sentTo !== null) {
+    return (
+      <Dialog title={t('invite.title')} onClose={onClose}>
+        <div className="stack">
+          <p role="status" className="invite-sent">
+            {t('invite.sent', { email: sentTo })}
+          </p>
+          <p className="muted">{t('invite.sentHelp')}</p>
+          <div className="actions">
+            <button ref={doneButton} className="button primary" type="button" onClick={onClose}>
+              {t('link.done')}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog title={t('invite.title')} onClose={onClose}>
@@ -107,12 +148,26 @@ export function InviteDialog({
           />
           <div className="muted field-help">{t('invite.noteHelp', { max: INVITATION_NOTE_MAX })}</div>
         </div>
+        {mailOn ? (
+          <div className="field">
+            <div className="option tap">
+              <input
+                id={sendId}
+                type="checkbox"
+                checked={sendEmail}
+                onChange={(event) => setSendChoice(event.target.checked)}
+              />
+              <label htmlFor={sendId}>{t('invite.sendEmail')}</label>
+            </div>
+            <div className="muted field-help">{sendEmail ? t('invite.sendEmailHelp') : t('invite.showLinkHelp')}</div>
+          </div>
+        ) : null}
         <div className="actions">
           <button className="button" type="button" onClick={onClose}>
             {t('common.cancel')}
           </button>
           <button className="button primary" type="submit" disabled={busy}>
-            {busy ? t('invite.submitting') : t('invite.submit')}
+            {busy ? t('invite.submitting') : sendEmail ? t('invite.submitEmail') : t('invite.submit')}
           </button>
         </div>
       </form>

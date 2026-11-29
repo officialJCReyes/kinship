@@ -4,6 +4,9 @@ import { enterMaintenance } from './lib/maintenance.js';
 import { reportVersionMismatch } from './lib/version-mismatch.js';
 import type {
   AcceptLinkRequest,
+  AuthOptions,
+  InvitationEmailed,
+  SecureAccountResponse,
   AccountsResponse,
   AccountStateResponse,
   ChangeRoleInput,
@@ -624,11 +627,22 @@ export async function fetchAccounts(signal?: AbortSignal): Promise<AccountsRespo
   return reply.body as AccountsResponse;
 }
 
-/** The only answers that carry a link token. Callers keep them in component state only, never in a cache. */
-export async function createInvitation(input: InvitationInput): Promise<LinkCreated> {
+/**
+ * The only answers that carry a link token. Callers keep them in component state only, never in a cache. With `sendEmail` the
+ * answer is an InvitationEmailed instead: the link went by email and carries no token.
+ */
+export async function createInvitation(input: InvitationInput): Promise<LinkCreated | InvitationEmailed> {
   const reply = await send('POST', '/api/admin/invitations', input);
   if (reply.status !== 201) fail('/api/admin/invitations', reply);
-  return reply.body as LinkCreated;
+  return reply.body as LinkCreated | InvitationEmailed;
+}
+
+/** Sends an invitation again by email, with a fresh link (the old email's link stops working). No token comes back. */
+export async function resendInvitation(linkId: string): Promise<InvitationEmailed> {
+  const path = `/api/admin/links/${encodeURIComponent(linkId)}/resend`;
+  const reply = await send('POST', path, {});
+  if (reply.status !== 200) fail(path, reply);
+  return reply.body as InvitationEmailed;
 }
 
 export async function regenerateLink(linkId: string): Promise<LinkCreated> {
@@ -726,6 +740,32 @@ export async function acceptLink(request: AcceptLinkRequest): Promise<MeResponse
   const reply = await send('POST', '/api/links/accept', request);
   if (reply.status !== 201) fail('/api/links/accept', reply);
   return reply.body as MeResponse;
+}
+
+/** What the sign-in page may offer (only whether "Forgot password?" sends an email). */
+export async function fetchAuthOptions(signal?: AbortSignal): Promise<AuthOptions> {
+  const reply = await send('GET', '/api/auth/options', undefined, signal);
+  if (reply.status !== 200) fail('/api/auth/options', reply);
+  return reply.body as AuthOptions;
+}
+
+/**
+ * "Forgot password?". The server gives every address the same answer, so this returns nothing and never throws: the page
+ * shows one confirmation whatever happened (an answer, 429, or no answer at all).
+ */
+export async function requestPasswordReset(email: string): Promise<void> {
+  try {
+    await send('POST', '/api/auth/reset-request', { email });
+  } catch {
+    // Deliberately ignored: see above.
+  }
+}
+
+/** "Yes, secure my account": signs the account out everywhere, locks it and emails a reset link. Only a click calls this. */
+export async function secureAccount(token: string): Promise<SecureAccountResponse> {
+  const reply = await send('POST', '/api/links/secure', { token });
+  if (reply.status !== 200) fail('/api/links/secure', reply);
+  return reply.body as SecureAccountResponse;
 }
 
 /** Changes the signed-in account's own password. The other devices are signed out; this one gets a new cookie. */

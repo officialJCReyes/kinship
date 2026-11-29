@@ -3314,3 +3314,20 @@ a.email-list-item:hover {
 fieldset.link-children label {
   overflow-wrap: anywhere;
 }
+
+/* A checkbox row whose label is a full 36 px tap target (the invite dialog's "Send by email"). */
+.option.tap {
+  align-items: center;
+}
+
+.option.tap label {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+/* Users: an email that could not be sent stands out from the other link lines. */
+.link-mail.failed {
+  color: var(--crit);
+  font-weight: 600;
+}
