@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// "You're invited to the … tree" (design/kinship-email-templates.md section 1). Step 54 sends it; the link is whatever route
-// step 54 builds, passed in by the caller. The card, the role, the button, the expiry line and the privacy wording are code.
+// "You're invited to the … tree" (design/kinship-email-templates.md section 1). Step 54 sends it; the link is PUBLIC_URL +
+// /invite# + the token (in the fragment, never a path: mail/flows.ts), passed in by the caller. The card, the role, the button, the expiry line and the privacy wording are code.
 import type { Role } from '@kinship/shared';
 import type { MailNode } from '../layout.js';
 import { initialsOf } from '../render.js';
@@ -128,7 +128,7 @@ export const invitation: TemplateDef<InvitationParams> = {
     person: 'Sofia Hale',
     role: 'member',
     expires: '7 days',
-    link: `${publicUrl}/invite/SAMPLE-not-a-real-link`,
+    link: `${publicUrl}/invite#SAMPLE-not-a-real-link`,
     note: 'Sofia, I have put in everything I know about Grandpa Walter’s side. Would love your help filling in the gaps.',
   }),
 };

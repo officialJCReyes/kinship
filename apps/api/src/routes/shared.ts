@@ -4,6 +4,15 @@ import type { Kysely } from 'kysely';
 import type { Limiters } from '../app.js';
 import { GuardSet } from '../auth/limiter.js';
 import type { Database } from '../db.js';
+import type { FlowDeps } from '../mail/flows.js';
+
+/** Tests only: hold a reset request's after-reply work at its start, and be told when it ends. */
+export interface ResetRequestHooks {
+  /** Awaited before the work looks anything up. */
+  gate?: () => Promise<void>;
+  /** Given the work's promise (it never rejects). */
+  track?: (work: Promise<void>) => void;
+}
 
 export interface RouteDeps {
   db: Kysely<Database>;
@@ -14,6 +23,11 @@ export interface RouteDeps {
   pause: (ms: number) => Promise<void>;
   /** Per-address request cap for the routes that check credentials (see @fastify/rate-limit). */
   requestLimit: { max: number; timeWindow: string };
+  /** Email (step 54): the mail service, if any, and PUBLIC_URL. */
+  flow: FlowDeps;
+  /** Sign-in by single sign-on only (step 56): then "Forgot password?" sends nothing. */
+  ssoOnly: () => boolean;
+  resetRequests?: ResetRequestHooks;
 }
 
 /** The `config` of a route that is limited by @fastify/rate-limit. */

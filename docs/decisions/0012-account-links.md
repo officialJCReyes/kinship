@@ -3,6 +3,10 @@
 - Status: **Accepted** (decisions by JC, 2026-11-16)
 - Date: 2026-11-16
 - Builds on: [0003 Accounts and sessions](0003-accounts-and-sessions.md), [0005 People and relationships](0005-people-and-relationships.md)
+- Amended by: [0042 Sign-in limits](0042-sign-in-limits.md) (the global link limit slows down instead of refusing), and
+  [0041 Sending email](0041-email-foundation.md#email-flows-step-54-migration-0028) (step 54: links sent by email; an emailed
+  set-password link lasts 1 hour, an admin's 24 hours; one live set-password link per account, the newest replacing the
+  older instead of `link_exists`; a third kind, `secure`, for "Secure my account")
 - Sources: `design/kinship-email-templates.md` (sections 1 and 3), `design/kinship-navigation.md`, the mockup's Admin → Users tab and invite dialog. Where they differ, the step brief won (see "Where this differs from the design docs").
 
 ## What it is
@@ -25,10 +29,10 @@ A locked-out SuperAdmin uses the server command (`kinship set-password`). The hi
 
 - **One table, `account_links`** (migration 0011), `kind` = `invite` or `reset`. A CHECK keeps each kind's fields consistent (an invite has an email and a role of Family Admin, Member or User; a reset has a user and nothing else). `person_id` cascades: delete the person and their open invitation goes with them.
 - **Only the SHA-256 of the token is stored** (the tokens are 256 random bits, so a fast hash is enough, as for sessions). The raw token exists in the one response that creates or regenerates a link (`LinkCreated`) and in the link the admin hands over.
-- **One open link per email, per person and per reset target**, as partial unique indexes over links that are not accepted and not revoked. "Open" cannot mention the clock in an index, so `create_invitation` and `create_reset_link` first retire (revoke) an open link that has already expired for the same email, person or target; an expired link therefore never blocks a new one. A race between two creators ends in a unique violation, which is answered as `invitation_exists` / `link_exists`.
+- **One open link per email, per person and per reset target**, as partial unique indexes over links that are not accepted and not revoked. "Open" cannot mention the clock in an index, so `create_invitation` and `create_reset_link` first retire (revoke) an open link that has already expired for the same email, person or target; an expired link therefore never blocks a new one. A race between two creators ends in a unique violation, which is answered as `invitation_exists` / `link_exists`. *Amended by 0041 (step 54): a new set-password link replaces an open one (an admin's or an emailed one) instead of answering `link_exists`.*
 - **No grants for the app role, and RLS enabled with no policy.** Everything goes through `SECURITY DEFINER` functions in `kinship_auth` with a fixed `search_path`, executable by the app role only. RLS is **enabled but not forced**: those functions run as the owner, and forcing a policy-less table on the owner would hide every row from them (the same reason `users` and `family_tree` are not forced, see 0005). With no policy, a grant added by mistake would still show nothing, and a test checks exactly that.
 - **Admin functions** (`create_invitation`, `create_reset_link`, `regenerate_link`, `revoke_link`, `list_open_links`, `list_inviters`) read `kinship_user_id()` and the role themselves and raise `KS010` for anyone who is not an admin. They must run inside a user transaction. **Public functions** (`lookup_link`, `accept_invitation`, `accept_reset`) have the link as the credential.
-- **Lifetimes:** an invitation 7 days, a set-password link 24 hours, both fixed in SQL (the mockup's 1 hour for reset links is replaced).
+- **Lifetimes:** an invitation 7 days, a set-password link 24 hours, both fixed in SQL (the mockup's 1 hour for reset links is replaced). *Amended by 0041 (step 54): a set-password link sent by email lasts 1 hour; an admin's still 24 hours.*
 
 ## The link
 

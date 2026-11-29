@@ -15,6 +15,10 @@
 //   * One clock: every time the outbox stores or compares (due, held, expired, finished) is the api's, never the database's
 //     now(). Queueing passes this service's clock to kinship_mail_enqueue() (0027) and the sender compares with the same clock,
 //     so skew between the api and the database cannot make a just-queued message look not due.
+//   * Links: a message tied to an account link (`link_token_hash`, 0028) is cancelled when that link is no longer open, judged
+//     in the database by the link's own clock (account_links keeps the database's, ADR 0012). Revoking, replacing or using a
+//     link therefore stops an email that has not gone yet. The check runs before each claim; a link that dies while its email
+//     is being handed to the provider (a second or two) cannot be recalled.
 //   * Waking: callers `kick()` after their transaction commits, so a message goes within a second or two; the job runner's
 //     minute tick picks up retries and anything a kick missed.
 //
@@ -58,7 +62,15 @@ export interface QueuedMail {
   html: string | null;
   /** When the link inside stops working: the message is cancelled rather than sent after this. */
   expiresAt?: Date | null;
+  /**
+   * The SHA-256 of the account link's token this message carries (invitation, set-password, secure). The sender cancels the
+   * message once that link is no longer open (used, revoked, replaced or expired), judged by the link's own clock.
+   */
+  linkTokenHash?: string | null;
 }
+
+/** Why a message was cancelled because of its link. */
+export const LINK_GONE = 'The link in this email stopped working before it could be sent.';
 
 export class MailNotConfigured extends Error {
   override name = 'MailNotConfigured';
@@ -249,6 +261,7 @@ export function createMailService(options: MailServiceOptions): MailService {
 
     let taken = 0;
     while (taken < MAX_PER_DRAIN && !paused) {
+      result.cancelled += await cancelDeadLinks(db, now);
       const claimed = await sql<ClaimedRow>`
         update mail_outbox o
            set status = 'sending', attempts = o.attempts + 1, locked_until = ${new Date(now.getTime() + HOLD_MS)}
@@ -267,6 +280,26 @@ export function createMailService(options: MailServiceOptions): MailService {
       for (const row of claimed.rows) await sendOne(db, row, clock(), result);
     }
     return result;
+  }
+
+  /**
+   * Cancels waiting messages whose account link is no longer open. Each side keeps its own clock: the outbox's `finished_at` is
+   * the api's time, while "is the link still open" is the database's (`expires_at > now()` on account_links, as everywhere else
+   * links are checked).
+   */
+  async function cancelDeadLinks(db: UntypedDb, now: Date): Promise<number> {
+    const gone = await sql<{ id: string }>`
+      update mail_outbox o
+         set status = 'cancelled', subject = null, body_text = null, body_html = null, locked_until = null,
+             finished_at = ${now}, last_error = ${LINK_GONE}
+       where o.link_token_hash is not null
+         and (o.status = 'queued' or (o.status = 'sending' and o.locked_until < ${now}))
+         and not exists (
+           select 1 from account_links l
+            where l.token_hash = o.link_token_hash
+              and l.accepted_at is null and l.revoked_at is null and l.expires_at > now())
+      returning o.id`.execute(db);
+    return gone.rows.length;
   }
 
   async function prune(now = clock()): Promise<number> {
@@ -303,7 +336,8 @@ export function createMailService(options: MailServiceOptions): MailService {
       checkQueuedMail(mail);
       const result = await sql<{ id: string }>`
         select public.kinship_mail_enqueue(${mail.template}, ${mail.to}, ${mail.toUserId}, ${mail.subject}, ${mail.text},
-                                           ${mail.html}, ${mail.expiresAt ?? null}, ${clock()}) as id`.execute(db);
+                                           ${mail.html}, ${mail.expiresAt ?? null}, ${clock()},
+                                           ${mail.linkTokenHash ?? null}) as id`.execute(db);
       const id = result.rows[0]?.id;
       if (!id) throw new Error('the outbox did not return an id');
       return id;

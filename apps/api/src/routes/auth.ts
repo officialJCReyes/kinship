@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { parseUserSettings } from '@kinship/shared';
-import type { ChangePasswordRequest, LoginRequest, MeResponse, UpdateMeRequest, UserSettings } from '@kinship/shared';
+import type {
+  AuthOptions,
+  ChangePasswordRequest,
+  LoginRequest,
+  MeResponse,
+  ResetRequest,
+  ResetRequestAccepted,
+  UpdateMeRequest,
+  UserSettings,
+} from '@kinship/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import type { Database } from '../db.js';
@@ -21,7 +30,9 @@ import {
   verifyPassword,
 } from '../auth/passwords.js';
 import { GuardSet } from '../auth/limiter.js';
-import { generateSessionToken, hashToken } from '../auth/tokens.js';
+import { requestPasswordReset } from '../auth/links.js';
+import { generateLinkToken, generateSessionToken, hashToken } from '../auth/tokens.js';
+import { mailReady, queuePasswordChanged, queueReset, resetByEmailAvailable } from '../mail/flows.js';
 import { withUserTransaction } from '../request-context.js';
 import { isValidEmail, normalizeEmail, passwordGuards, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
@@ -186,12 +197,61 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       const newToken = generateSessionToken();
       const newTokenHash = hashToken(newToken);
       const passwordHash = await hashPassword(body.newPassword);
-      await request.withTransaction((trx) =>
-        changePassword(trx, { userId: user.id, passwordHash, currentTokenHash, newTokenHash }),
-      );
+      // The "password changed" notice is queued with the change, so it goes only if the change commits.
+      const queued = await request.withTransaction(async (trx) => {
+        await changePassword(trx, { userId: user.id, passwordHash, currentTokenHash, newTokenHash });
+        return queuePasswordChanged(trx, deps.flow, user.id, new Date());
+      });
+      if (queued) deps.flow.mail?.kick();
       const session = await resolveSession(db, newTokenHash, deps.sessions.idleSeconds);
       if (session) setSessionCookie(request, reply, newToken, session.expiresAt);
       return reply.code(204).send();
+    },
+  );
+
+  // What the sign-in page may offer. Public and never cached; it says nothing else about the install.
+  app.get(
+    '/api/auth/options',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    async (_request, reply): Promise<AuthOptions> => {
+      void reply.header('Cache-Control', 'no-store');
+      return { resetByEmail: resetByEmailAvailable({ mail: deps.flow.mail, sso: deps.ssoOnly() }) };
+    },
+  );
+
+  // "Forgot password?" (step 54, ADR 0041). The answer is the same 202 for every address, sent BEFORE anything is looked up:
+  // whether an account exists, is disabled or was sent an email can show in neither the answer nor its timing. The work runs
+  // after the reply, catches every error, and logs only the outbox id or an error's class, never the address or a token.
+  // The plain request cap (429) counts requests per client address only, whatever address they ask about.
+  app.post(
+    '/api/auth/reset-request',
+    {
+      config: { rateLimit: requestLimit },
+      schema: {
+        body: {
+          type: 'object',
+          required: ['email'],
+          additionalProperties: false,
+          properties: { email: { type: 'string', maxLength: 320 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const email = normalizeEmail((request.body as ResetRequest).email);
+      const ip = request.ip;
+      const log = request.log;
+      void reply.code(202).header('Cache-Control', 'no-store');
+      await reply.send({ status: 'sent' } satisfies ResetRequestAccepted);
+      const work = (async () => {
+        try {
+          await deps.resetRequests?.gate?.();
+          await sendResetEmail(deps, email, ip, log);
+        } catch (error) {
+          log.warn({ errorClass: error instanceof Error ? error.name : typeof error }, 'a reset request failed');
+        }
+      })();
+      deps.resetRequests?.track?.(work);
+      return reply;
     },
   );
 
@@ -217,6 +277,39 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       return me;
     },
   );
+}
+
+/**
+ * The work of one reset request, after its reply. Silent limits first (they count every request that gets this far, keyed by
+ * the normalised address whether or not an account has it), then one transaction: replace the account's open set-password
+ * link with a 1-hour one and queue the email. An unknown or disabled address changes nothing.
+ */
+async function sendResetEmail(
+  deps: RouteDeps,
+  email: string,
+  ip: string,
+  log: { info: (obj: object, msg: string) => void },
+): Promise<void> {
+  const { limiters, flow } = deps;
+  const mail = flow.mail;
+  if (!resetByEmailAvailable({ mail, sso: deps.ssoOnly() }) || !mailReady(mail)) return;
+  if (!isValidEmail(email)) return;
+  const guards = new GuardSet([
+    { limiter: limiters.resetEmail, key: email },
+    { limiter: limiters.resetIp, key: ip },
+    { limiter: limiters.resetGlobal, key: 'reset' },
+  ]);
+  if (guards.check().action === 'block') return;
+  guards.recordFailure();
+  const token = generateLinkToken();
+  const queued = await deps.db.transaction().execute(async (trx) => {
+    const recipient = await requestPasswordReset(trx, email, hashToken(token));
+    return recipient ? queueReset(trx, { ...flow, mail }, recipient, token) : undefined;
+  });
+  if (queued) {
+    log.info({ mail: queued }, 'a reset email was queued');
+    mail.kick();
+  }
 }
 
 /** The users columns for a set of settings. */

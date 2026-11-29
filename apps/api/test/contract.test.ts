@@ -173,6 +173,7 @@ const userColumns = [
   'last_sign_in_at',
   'password_changed_at',
   'password_changed_via',
+  'password_locked_at',
   'last_seen_version',
   'last_seen_at',
   'update_dismissed_version',

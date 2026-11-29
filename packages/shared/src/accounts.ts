@@ -9,7 +9,7 @@ import type { Role } from './api.js';
  */
 
 /** How an account's password last changed. null (unknown) means it was set before KinShip recorded how. */
-export const PASSWORD_CHANGE_CODES = ['setup', 'self', 'admin_link', 'cli', 'invitation'] as const;
+export const PASSWORD_CHANGE_CODES = ['setup', 'self', 'admin_link', 'cli', 'invitation', 'reset_email'] as const;
 export type PasswordChangeCode = (typeof PASSWORD_CHANGE_CODES)[number];
 
 /** Which roles each role may invite. Nobody invites a second SuperAdmin in 0.2. */
@@ -82,9 +82,14 @@ export function canDisableAccount(actor: { id: string; role: Role }, target: { i
   return actor.role === 'familyadmin' && (target.role === 'member' || target.role === 'user');
 }
 
-/** An invitation lasts 7 days, a set-password link 24 hours. */
+/**
+ * An invitation lasts 7 days, an admin's set-password link 24 hours, a set-password link sent by email 1 hour (asked for on
+ * "Forgot password?" or made by a secure link), and a "Secure my account" link 7 days (ADR 0041, amending ADR 0012).
+ */
 export const INVITATION_HOURS = 7 * 24;
 export const SET_PASSWORD_LINK_HOURS = 24;
+export const EMAILED_RESET_LINK_HOURS = 1;
+export const SECURE_LINK_HOURS = 7 * 24;
 export const INVITATION_NOTE_MAX = 500;
 
 /** Body of POST /api/admin/invitations. */
@@ -95,6 +100,19 @@ export interface InvitationInput {
   personId?: string | null;
   /** A few words shown to the invitee, up to 500 characters. Optional. */
   note?: string | null;
+  /**
+   * Send the invitation by email instead of showing the link (step 54). Needs email to be set up (409 mail_not_configured
+   * otherwise). Then the response is an InvitationEmailed and the link is never shown. Default false: the link is shown once.
+   */
+  sendEmail?: boolean;
+}
+
+/** POST /api/admin/invitations with sendEmail, and POST /api/admin/links/:id/resend: the link went by email, never shown. */
+export interface InvitationEmailed {
+  linkId: string;
+  kind: 'invite';
+  emailed: true;
+  expiresAt: string;
 }
 
 /** The one response that carries a token: POST /api/admin/invitations, .../set-password-link and .../regenerate. */
@@ -108,6 +126,9 @@ export interface LinkCreated {
 
 export type AccountStatus = 'active' | 'invited' | 'expired' | 'disabled';
 
+/** The latest email that carries a link's current token: waiting (queued or being sent), sent, failed or cancelled. */
+export type LinkMailState = 'waiting' | 'sent' | 'failed' | 'cancelled';
+
 /** An open link as the Users page sees it (never the token). */
 export interface OpenLinkSummary {
   id: string;
@@ -115,6 +136,13 @@ export interface OpenLinkSummary {
   expired: boolean;
   /** The asking admin could make a new link or revoke this one. */
   canManage: boolean;
+  /**
+   * How the link went out: shown once to an admin, or sent by email (an invitation sent or resent by email, a set-password
+   * link asked for on "Forgot password?"). Optional for pages built before step 54; the api always sends it.
+   */
+  delivery?: 'shown' | 'email';
+  /** For a link sent by email: the state of that email. null when it was shown. */
+  mail?: LinkMailState | null;
 }
 
 /** One row of the Users page: an account, or an invitation that has not been accepted. */
@@ -282,12 +310,49 @@ export type LinkLookup =
       expiresAt: string;
     }
   | {
-      kind: 'reset';
+      /**
+       * reset: a set-password link. secure: "Secure my account" (the page explains and asks; only a click on its button
+       * uses the link, through POST /api/links/secure).
+       */
+      kind: 'reset' | 'secure';
       treeName: string | null;
-      /** The name of the account whose password will change. */
+      /** The name of the account the link is for. */
       displayName: string;
       expiresAt: string;
     };
+
+/** Body of POST /api/links/secure. */
+export interface SecureAccountRequest {
+  token: string;
+}
+
+/**
+ * POST /api/links/secure: the account is signed out everywhere and locked, and a 1-hour set-password link went to its own
+ * address. `emailed` is false only when email is not set up any more (then an admin's set-password link or the CLI recovers it).
+ */
+export interface SecureAccountResponse {
+  status: 'secured';
+  emailed: boolean;
+}
+
+/** Body of POST /api/auth/reset-request ("Forgot password?"). */
+export interface ResetRequest {
+  email: string;
+}
+
+/**
+ * The one answer of POST /api/auth/reset-request, whatever the address: 202 with this body. Whether an account exists, is
+ * disabled, or was sent anything is never in the answer, its headers or its timing (the work runs after the reply).
+ */
+export interface ResetRequestAccepted {
+  status: 'sent';
+}
+
+/** GET /api/auth/options: what the sign-in page may offer. Nothing else about the install. */
+export interface AuthOptions {
+  /** "Forgot password?" sends a reset email: email is set up and sign-in is not by single sign-on only. */
+  resetByEmail: boolean;
+}
 
 export interface AcceptLinkRequest {
   token: string;
@@ -322,6 +387,7 @@ export const ACCOUNT_ERROR_CODES = [
   'account_disabled',
   'account_not_disabled',
   'confirmation_mismatch',
+  'not_an_invitation',
 ] as const;
 export type AccountErrorCode = (typeof ACCOUNT_ERROR_CODES)[number];
 
@@ -331,6 +397,7 @@ export const ACCOUNT_ROUTES = [
   { method: 'GET', path: '/api/admin/accounts', access: 'admin' },
   { method: 'POST', path: '/api/admin/links/:id/regenerate', access: 'admin' },
   { method: 'POST', path: '/api/admin/links/:id/revoke', access: 'admin' },
+  { method: 'POST', path: '/api/admin/links/:id/resend', access: 'admin' },
   { method: 'POST', path: '/api/admin/accounts/:id/set-password-link', access: 'admin' },
   { method: 'GET', path: '/api/admin/accounts/:id/link-preview', access: 'admin' },
   { method: 'PUT', path: '/api/admin/accounts/:id/person', access: 'admin' },
@@ -342,5 +409,8 @@ export const ACCOUNT_ROUTES = [
   { method: 'POST', path: '/api/admin/accounts/:id/delete', access: 'admin' },
   { method: 'POST', path: '/api/links/lookup', access: 'public' },
   { method: 'POST', path: '/api/links/accept', access: 'public' },
+  { method: 'POST', path: '/api/links/secure', access: 'public' },
   { method: 'POST', path: '/api/auth/password', access: 'signed-in' },
+  { method: 'POST', path: '/api/auth/reset-request', access: 'public' },
+  { method: 'GET', path: '/api/auth/options', access: 'public' },
 ] as const;

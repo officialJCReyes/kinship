@@ -22,7 +22,7 @@ import { registerLabelRoutes } from './routes/labels.js';
 import { registerLinkRoutes } from './routes/links.js';
 import { registerPeopleRoutes } from './routes/people.js';
 import { sleep } from './routes/shared.js';
-import type { RouteLimit } from './routes/shared.js';
+import type { ResetRequestHooks, RouteLimit } from './routes/shared.js';
 import type { Maintenance } from './maintenance.js';
 import { registerBackupRoutes } from './routes/backups.js';
 import { registerFilesAdminRoutes } from './routes/files-admin.js';
@@ -68,6 +68,13 @@ export interface AppOptions {
   jobs?: Pick<JobRunner, 'records'>;
   /** PUBLIC_URL: what links in emails start with (default http://localhost:8080). */
   publicUrl?: string;
+  /**
+   * Is sign-in by single sign-on only? Then "Forgot password?" sends nothing (step 56 passes its OIDC setting; until then it
+   * is always false).
+   */
+  ssoOnly?: () => boolean;
+  /** Tests: hold the work a reset request does after its reply, and see when it ends. */
+  resetRequests?: ResetRequestHooks;
   /** Connected as the app role. */
   db: Kysely<Database>;
   version: VersionInfo;
@@ -83,6 +90,8 @@ export interface AppOptions {
   pause?: (ms: number) => Promise<void>;
   /** Clock for the failure limiters (tests). */
   now?: () => number;
+  /** Tests: limiters made outside (createLimiters), to look into what they remember. */
+  limiters?: Limiters;
   /** Most requests per minute and IP address to sign-in and setup, successful or not. */
   loginRequestsPerMinute?: number;
   /** Most requests per minute and signed-in account to the people, relationship and tree routes. */
@@ -118,6 +127,14 @@ export interface Limiters {
   /** "Send test to me" on Storage & email: every send counts, per account (5 in 15 minutes) and install-wide (20 an hour). */
   mailTestAccount: FailureLimiter;
   mailTestGlobal: FailureLimiter;
+  /**
+   * "Forgot password?" (step 54): every request that would send counts, silently (the answer never changes). Per address
+   * (normalised email, whether or not an account has it: 3 an hour), per IP address (10 in 15 minutes) and install-wide
+   * (100 an hour). Past any of them nothing is sent.
+   */
+  resetEmail: FailureLimiter;
+  resetIp: FailureLimiter;
+  resetGlobal: FailureLimiter;
 }
 
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
@@ -125,36 +142,14 @@ const FIFTEEN_MINUTES = 15 * 60 * 1000;
 export const ACCOUNT_DELAY = { firstMs: 1_000, maxMs: 10_000 } as const;
 /** Pair and account keys multiply, so their limiters remember more keys than the others. */
 const PAIR_KEYS = 20_000;
+const ONE_HOUR = 60 * 60 * 1000;
+/** The reset limiters' keys are addresses anyone can type: bounded, the same for known and unknown ones. */
+export const RESET_KEYS = 10_000;
 
-export function buildApp(options: AppOptions): FastifyInstance {
-  const {
-    db,
-    version,
-    logLevel = 'info',
-    logStream,
-    sessions,
-    failureDelayMs = 300,
-    pause = sleep,
-    loginRequestsPerMinute = 30,
-    apiRequestsPerMinute = 600,
-    photoUploadsPer10Minutes = 20,
-    mediaRequestsPerMinute = 2400,
-  } = options;
-  const app = Fastify({
-    logger: {
-      level: logLevel,
-      // The request line without one-time secrets (the backup download ticket is a query parameter: #74).
-      serializers: { req: serializeRequest },
-      ...(logStream ? { stream: logStream } : {}),
-    },
-    trustProxy: options.trustProxy ?? false,
-    bodyLimit: 64 * 1024,
-    // Do not turn a number into a string, or an array into its first item: a request is either the right shape or refused.
-    ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allErrors: false } },
-  });
-
-  const clock = options.now ? { now: options.now } : {};
-  const limiters: Limiters = {
+/** The failure limiters, held in memory (ADR 0003, 0042). */
+export function createLimiters(now?: () => number): Limiters {
+  const clock = now ? { now } : {};
+  return {
     loginPair: new FailureLimiter({ maxFailures: 10, windowMs: FIFTEEN_MINUTES, maxKeys: PAIR_KEYS, ...clock }),
     loginIp: new FailureLimiter({ maxFailures: 30, windowMs: FIFTEEN_MINUTES, ...clock }),
     loginAccount: new FailureLimiter({
@@ -186,7 +181,40 @@ export function buildApp(options: AppOptions): FastifyInstance {
     passwordIp: new FailureLimiter({ maxFailures: 20, windowMs: FIFTEEN_MINUTES, ...clock }),
     mailTestAccount: new FailureLimiter({ maxFailures: 5, windowMs: FIFTEEN_MINUTES, ...clock }),
     mailTestGlobal: new FailureLimiter({ maxFailures: 20, windowMs: 60 * 60 * 1000, ...clock }),
+    resetEmail: new FailureLimiter({ maxFailures: 3, windowMs: ONE_HOUR, maxKeys: RESET_KEYS, ...clock }),
+    resetIp: new FailureLimiter({ maxFailures: 10, windowMs: FIFTEEN_MINUTES, maxKeys: RESET_KEYS, ...clock }),
+    resetGlobal: new FailureLimiter({ maxFailures: 100, windowMs: ONE_HOUR, ...clock }),
   };
+}
+
+export function buildApp(options: AppOptions): FastifyInstance {
+  const {
+    db,
+    version,
+    logLevel = 'info',
+    logStream,
+    sessions,
+    failureDelayMs = 300,
+    pause = sleep,
+    loginRequestsPerMinute = 30,
+    apiRequestsPerMinute = 600,
+    photoUploadsPer10Minutes = 20,
+    mediaRequestsPerMinute = 2400,
+  } = options;
+  const app = Fastify({
+    logger: {
+      level: logLevel,
+      // The request line without one-time secrets (the backup download ticket is a query parameter: #74).
+      serializers: { req: serializeRequest },
+      ...(logStream ? { stream: logStream } : {}),
+    },
+    trustProxy: options.trustProxy ?? false,
+    bodyLimit: 64 * 1024,
+    // Do not turn a number into a string, or an array into its first item: a request is either the right shape or refused.
+    ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allErrors: false } },
+  });
+
+  const limiters = options.limiters ?? createLimiters(options.now);
 
   void app.register(cookie);
   // A plain cap on how often one address may try to sign in or set up, on top of the failure limits
@@ -330,13 +358,25 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   // Registered after the rate-limit plugin, so the routes below can use its per-route settings.
   const requestLimit = { max: loginRequestsPerMinute, timeWindow: '1 minute' };
+  const flow = { mail: options.mail, publicUrl: options.publicUrl ?? 'http://localhost:8080' };
+  const deps = {
+    db,
+    sessions,
+    limiters,
+    failureDelayMs,
+    pause,
+    requestLimit,
+    flow,
+    ssoOnly: options.ssoOnly ?? (() => false),
+    ...(options.resetRequests ? { resetRequests: options.resetRequests } : {}),
+  };
   void app.register(async (routes) => {
-    registerSetupRoutes(routes, { db, sessions, limiters, failureDelayMs, pause, requestLimit });
-    registerAuthRoutes(routes, { db, sessions, limiters, failureDelayMs, pause, requestLimit });
+    registerSetupRoutes(routes, deps);
+    registerAuthRoutes(routes, deps);
   });
   // Own scope: the links routes set their own hooks (never cached).
   void app.register(async (routes) => {
-    registerLinkRoutes(routes, { db, sessions, limiters, failureDelayMs, pause, requestLimit });
+    registerLinkRoutes(routes, deps);
   });
 
   // People, relationships and the tree: everything here needs a signed-in account.
@@ -353,7 +393,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
       },
     };
     // Own scope: the admin routes add an admin-only check and "never cache" to every route registered with them.
-    void routes.register(async (admin) => registerAdminRoutes(admin, limit));
+    void routes.register(async (admin) => registerAdminRoutes(admin, limit, flow));
     // Own scope: SuperAdmin only, never cached.
     void routes.register(async (backups) =>
       registerBackupRoutes(backups, limit, { db, limiters, failureDelayMs, pause }, options.backups),

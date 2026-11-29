@@ -18,8 +18,10 @@ import type {
   DeleteAccountInput,
   DeleteAccountPreview,
   ChangeRoleResponse,
+  InvitationEmailed,
   InvitationInput,
   LinkCreated,
+  LinkMailState,
   LinkPersonInput,
   LinkPersonResponse,
   LinkPreview,
@@ -38,6 +40,7 @@ import {
   linkAccountPerson,
   linkPreview,
   listInviters,
+  listLinkMail,
   listOpenLinks,
   regenerateLink,
   revokeLink,
@@ -45,6 +48,9 @@ import {
 } from '../auth/links.js';
 import { generateLinkToken, hashToken } from '../auth/tokens.js';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../errors.js';
+import { mailReady, queueInvitation } from '../mail/flows.js';
+import type { FlowDeps } from '../mail/flows.js';
+import type { LinkMailRow } from '../auth/links.js';
 import { getPerson, isUuid } from '../people/store.js';
 import { isValidEmail, normalizeEmail } from './shared.js';
 import type { RouteLimit } from './shared.js';
@@ -52,11 +58,34 @@ import type { RouteLimit } from './shared.js';
 const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 64 } } };
 const isAdminRole = (role: Role): boolean => role === 'superadmin' || role === 'familyadmin';
 
+/** How an open link went out, for the Users page: shown once, or by email with that email's state. */
+export function linkDelivery(row: LinkMailRow | undefined): {
+  delivery: 'shown' | 'email';
+  mail: LinkMailState | null;
+} {
+  const status = row?.mail_status ?? null;
+  if (row?.origin !== 'email' && status === null) return { delivery: 'shown', mail: null };
+  const mail: LinkMailState | null =
+    status === null ? null : status === 'queued' || status === 'sending' ? 'waiting' : status;
+  return { delivery: 'email', mail };
+}
+
+/** The invitation's details an email needs, read in the transaction that made the link. */
+async function invitationDetails(
+  trx: Parameters<typeof getPerson>[0],
+  personId: string | null,
+): Promise<{ tree: string | null; person: string | null }> {
+  const tree = await trx.selectFrom('family_tree').select('name').executeTakeFirst();
+  if (!personId) return { tree: tree?.name ?? null, person: null };
+  const names = await personNames(trx, [personId]);
+  return { tree: tree?.name ?? null, person: names.get(personId) ?? null };
+}
+
 /**
  * The Users page: accounts, invitations and set-password links. Admins only (the API says 403 to anyone else, and
  * the database functions check again). A response that carries a link, or that is about links, is never cached.
  */
-export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit): void {
+export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit, flow: FlowDeps): void {
   app.addHook('onSend', async (_request, reply) => {
     void reply.header('Cache-Control', 'no-store');
   });
@@ -78,11 +107,12 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit): vo
             role: { type: 'string', enum: ['superadmin', 'familyadmin', 'member', 'user'] },
             personId: { type: ['string', 'null'], maxLength: 64 },
             note: { type: ['string', 'null'], maxLength: 500 },
+            sendEmail: { type: 'boolean' },
           },
         },
       },
     },
-    async (request, reply): Promise<LinkCreated> => {
+    async (request, reply): Promise<LinkCreated | InvitationEmailed> => {
       const body = request.body as InvitationInput;
       const actor = request.user;
       if (!actor) throw forbidden();
@@ -90,21 +120,88 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit): vo
       if (!isValidEmail(email)) throw badRequest('invalid_email');
       if (!ROLES_INVITABLE_BY[actor.role].includes(body.role)) throw new ApiError(403, 'role_not_allowed');
       if (body.personId != null && !isUuid(body.personId)) throw notFound('person_not_found');
+      const sendEmail = body.sendEmail === true;
+      const mail = flow.mail;
+      if (sendEmail && !mailReady(mail)) throw conflict('mail_not_configured');
       const personId = body.personId ?? null;
+      const note = body.note ?? null;
       const token = generateLinkToken();
       const created = await request.withTransaction(async (trx) => {
         // A placeholder ("Unknown father") is never the person to link. The database function refuses it too.
         if (personId && (await getPerson(trx, personId))?.is_placeholder) throw conflict('person_is_placeholder');
-        return createInvitation(trx, {
+        const link = await createInvitation(trx, {
           email,
           role: body.role,
-          personId: body.personId ?? null,
-          note: body.note ?? null,
+          personId,
+          note,
           tokenHash: hashToken(token),
         });
+        // Sent by email: queued with the link, in the same transaction, so there is never a link without its email.
+        if (sendEmail && mailReady(mail)) {
+          const details = await invitationDetails(trx, personId);
+          await queueInvitation(
+            trx,
+            { ...flow, mail },
+            {
+              to: email,
+              token,
+              inviter: actor.displayName,
+              tree: details.tree,
+              person: details.person,
+              role: body.role,
+              note: note?.trim() ? note.trim() : null,
+            },
+          );
+        }
+        return link;
       });
       void reply.code(201);
+      if (sendEmail) {
+        mail?.kick();
+        // The link went by email: it is never also shown.
+        return { linkId: created.id, kind: 'invite', emailed: true, expiresAt: created.expiresAt.toISOString() };
+      }
       return { linkId: created.id, kind: 'invite', token, expiresAt: created.expiresAt.toISOString() };
+    },
+  );
+
+  // Resend an invitation by email: a fresh token in the same row (the clock restarts), and a new email. The old email's link
+  // stops working at once, and a copy of it still waiting in the outbox is cancelled (its link is gone).
+  app.post(
+    '/api/admin/links/:id/resend',
+    { config: limit, schema: { params: idParams } },
+    async (request): Promise<InvitationEmailed> => {
+      const { id } = request.params as { id: string };
+      const actor = request.user;
+      if (!actor) throw forbidden();
+      if (!isUuid(id)) throw notFound('link_not_found');
+      const mail = flow.mail;
+      if (!mailReady(mail)) throw conflict('mail_not_configured');
+      const token = generateLinkToken();
+      const created = await request.withTransaction(async (trx) => {
+        const link = await regenerateLink(trx, id, hashToken(token));
+        if (link.kind !== 'invite') throw conflict('not_an_invitation');
+        const row = (await listOpenLinks(trx)).find((open) => open.id === id);
+        if (!row?.email) throw notFound('link_not_found');
+        const details = await invitationDetails(trx, row.person_id);
+        await queueInvitation(
+          trx,
+          { ...flow, mail },
+          {
+            to: row.email,
+            token,
+            inviter: actor.displayName,
+            tree: details.tree,
+            person: details.person,
+            // An invitation's role is never superadmin (the table's CHECK).
+            role: row.role as Exclude<Role, 'superadmin'>,
+            note: row.note,
+          },
+        );
+        return link;
+      });
+      mail.kick();
+      return { linkId: created.id, kind: 'invite', emailed: true, expiresAt: created.expiresAt.toISOString() };
     },
   );
 
@@ -130,6 +227,7 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit): vo
         .orderBy('id')
         .execute();
       const links = await listOpenLinks(trx);
+      const linkMail = await listLinkMail(trx);
       const inviters = await listInviters(trx);
       const personIds = [
         ...new Set([...users.map((u) => u.person_id), ...links.map((l) => l.person_id)].filter((id) => id !== null)),
@@ -148,6 +246,7 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit): vo
         expiresAt: link.expires_at.toISOString(),
         expired: link.expired,
         canManage: link.can_manage,
+        ...linkDelivery(linkMail.get(link.id)),
       });
       const resetFor = new Map(links.filter((l) => l.kind === 'reset' && l.user_id).map((l) => [l.user_id, l]));
 

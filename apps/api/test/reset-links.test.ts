@@ -133,10 +133,16 @@ describe('a set-password link', () => {
     expect(stored.rows[0]?.token_hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('allows one open link per account: a second is refused, and a new link replaces the first', async () => {
+  it('allows one open link per account: a second replaces the first (ADR 0041), and so does a new link', async () => {
     await clearLinks();
-    const first = await link('superadmin', 'member');
-    expect(await link('familyadmin', 'member')).toMatchObject({ status: 409, body: { error: 'link_exists' } });
+    const earlier = await link('superadmin', 'member');
+    const first = await link('familyadmin', 'member');
+    expect(first.status).toBe(201);
+    expect(first.body?.['linkId']).not.toBe(earlier.body?.['linkId']);
+    expect((await lookup(earlier.body?.['token'] as string)).statusCode).toBe(404); // the earlier link stopped working
+    const open = await sql`
+      select 1 from account_links where kind = 'reset' and accepted_at is null and revoked_at is null`.execute(t.owner);
+    expect(open.rows).toHaveLength(1);
     const next = await as('familyadmin', 'POST', `/api/admin/links/${first.body?.['linkId']}/regenerate`);
     expect(next.status).toBe(200);
     expect(next.body).toMatchObject({ kind: 'reset', linkId: first.body?.['linkId'] });

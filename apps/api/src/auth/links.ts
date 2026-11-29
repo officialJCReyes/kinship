@@ -78,6 +78,100 @@ export async function listInviters(trx: Db): Promise<Map<string, string | null>>
   return new Map(result.rows.map((row) => [row.user_id, row.invited_by_name]));
 }
 
+/** How an open link went out (migration 0028): its origin, and the latest email carrying its current token. */
+export interface LinkMailRow {
+  link_id: string;
+  origin: 'admin' | 'email';
+  mail_status: 'queued' | 'sending' | 'sent' | 'failed' | 'cancelled' | null;
+  mail_at: Date | null;
+}
+
+export async function listLinkMail(trx: Db): Promise<Map<string, LinkMailRow>> {
+  const result = await sql<LinkMailRow>`select * from kinship_auth.list_link_mail()`.execute(trx);
+  return new Map(result.rows.map((row) => [row.link_id, row]));
+}
+
+/** Who a link email goes to, and until when the link works. */
+export interface LinkRecipient {
+  userId: string;
+  email: string;
+  displayName: string;
+  expiresAt: Date;
+  /** The tree's name, for the email (the request has nobody signed in, so it cannot read it itself). */
+  treeName: string | null;
+}
+
+/**
+ * "Forgot password?" (migration 0028): for an enabled account with this address, replaces any open set-password link with a
+ * 1-hour one and returns where to send it; for any other address, undefined and nothing changes.
+ */
+export async function requestPasswordReset(
+  db: Db,
+  email: string,
+  tokenHash: string,
+): Promise<LinkRecipient | undefined> {
+  const result = await sql<{
+    user_id: string;
+    email: string;
+    display_name: string;
+    expires_at: Date;
+    tree_name: string | null;
+  }>`
+    select user_id, email, display_name, expires_at, tree_name
+      from kinship_auth.request_password_reset(${email}, ${tokenHash})`.execute(db);
+  const row = result.rows[0];
+  if (!row) return undefined;
+  return {
+    userId: row.user_id,
+    email: row.email,
+    displayName: row.display_name,
+    expiresAt: row.expires_at,
+    treeName: row.tree_name,
+  };
+}
+
+/**
+ * A "Secure my account" link for the "password changed" notice. Works only in the transaction that changed the password;
+ * undefined otherwise (or for a disabled account).
+ */
+export async function issueSecureLink(
+  db: Db,
+  userId: string,
+  tokenHash: string,
+): Promise<Omit<LinkRecipient, 'userId'> | undefined> {
+  const result = await sql<{ expires_at: Date; email: string; display_name: string; tree_name: string | null }>`
+    select expires_at, email, display_name, tree_name
+      from kinship_auth.issue_secure_link(${userId}::uuid, ${tokenHash})`.execute(db);
+  const row = result.rows[0];
+  if (!row) return undefined;
+  return { email: row.email, displayName: row.display_name, expiresAt: row.expires_at, treeName: row.tree_name };
+}
+
+/**
+ * Uses a secure link: signs the account out everywhere, locks it, and makes a 1-hour set-password link (resetTokenHash) to
+ * email to it. A bad link raises invalid_link (KS030).
+ */
+export async function useSecureLink(db: Db, tokenHash: string, resetTokenHash: string): Promise<LinkRecipient> {
+  const result = await sql<{
+    user_id: string;
+    email: string;
+    display_name: string;
+    reset_expires_at: Date;
+    tree_name: string | null;
+  }>`
+    select user_id, email, display_name, reset_expires_at, tree_name
+      from kinship_auth.use_secure_link(${tokenHash}, ${resetTokenHash})`.execute(db);
+  const row = result.rows[0];
+  if (!row) throw new Error('use_secure_link returned nothing');
+  return {
+    userId: row.user_id,
+    email: row.email,
+    displayName: row.display_name,
+    expiresAt: row.reset_expires_at,
+    treeName: row.tree_name,
+  };
+}
+
 export type LinkRow =
   | {
       kind: 'invite';
@@ -89,12 +183,12 @@ export type LinkRow =
       invitedBy: string | null;
       expiresAt: Date;
     }
-  | { kind: 'reset'; treeName: string | null; displayName: string; expiresAt: Date };
+  | { kind: 'reset' | 'secure'; treeName: string | null; displayName: string; expiresAt: Date };
 
 /** What a link is, if it is still open. One indexed lookup; any bad link gives undefined. */
 export async function lookupLink(db: Db, tokenHash: string): Promise<LinkRow | undefined> {
   const result = await sql<{
-    kind: 'invite' | 'reset';
+    kind: 'invite' | 'reset' | 'secure';
     tree_name: string | null;
     email: string | null;
     role: Role | null;
@@ -107,8 +201,8 @@ export async function lookupLink(db: Db, tokenHash: string): Promise<LinkRow | u
   }>`select * from kinship_auth.lookup_link(${tokenHash})`.execute(db);
   const row = result.rows[0];
   if (!row) return undefined;
-  if (row.kind === 'reset') {
-    return { kind: 'reset', treeName: row.tree_name, displayName: row.display_name ?? '', expiresAt: row.expires_at };
+  if (row.kind === 'reset' || row.kind === 'secure') {
+    return { kind: row.kind, treeName: row.tree_name, displayName: row.display_name ?? '', expiresAt: row.expires_at };
   }
   const personName =
     row.person_given_name === null ? null : `${row.person_given_name} ${row.person_surname ?? ''}`.trim();

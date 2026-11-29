@@ -2,7 +2,10 @@
 
 - Status: **Accepted** (JC, step 48 decisions 11 to 14 and 18, and the step 53 answers, 2026-11-27; built in step 53)
 - Date: 2026-11-27
-- Migration: 0026 (`mail_outbox`, `mail_template_overrides`)
+- Migration: 0026 (`mail_outbox`, `mail_template_overrides`), 0027 (one clock), 0028 (the email flows of step 54)
+- Amends: [0012 Account links](0012-account-links.md) (step 54: a set-password link sent by email lasts 1 hour, an admin's
+  24 hours, and an account has one live set-password link of either kind, the newest replacing the older instead of being
+  refused with `link_exists`; links can now be sent by email; a third kind, `secure`)
 - Related: [0003 Accounts](0003-accounts-and-sessions.md), [0012 Account links](0012-account-links.md),
   [0014 Backups and owner access](0014-backup-and-owner-access.md), [0035 Restore with photos](0035-restore-with-photos.md),
   [0042 Sign-in limits](0042-sign-in-limits.md)
@@ -70,7 +73,8 @@ environment once read, like the other secrets. Nothing about mail settings is st
   - **Temporary** (retried): anything the operator can fix, or that time can. That is a refused sign-in, a wrong key, an
     unverified sender domain, a missing STARTTLS, a certificate problem, no connection, 4xx, 429 and 5xx. So queued messages
     still go once the setting is fixed and KinShip restarted.
-- **Expiry:** a message whose link stops working (`expires_at`, step 54) is cancelled rather than sent late.
+- **Expiry:** a message whose link stops working is cancelled rather than sent late: by `expires_at`, or (step 54, migration
+  0028) because its account link is no longer open (`link_token_hash`, below).
 - **Privacy:**
   - The subject and both bodies are cleared the moment a row is sent, given up or cancelled. A body can hold a one-time
     link, which is a credential, and the subject can hold a name. The table's CHECK makes that a rule, not a habit.
@@ -321,6 +325,99 @@ everyone else, the page shows them a plain "only the SuperAdmin" message, and `G
   http behind your own proxy, migrations at start by the owner role, and the jobs inside the api. The mockup's request-flow
   diagram and its untrue lines (Postgres 16, S3, map tiles, Cloudflare, `DATABASE_URL`, a daily job at 8:00) are not used.
 - Every status sentence is an element of its own with stable text (`data-status`), so a test matches it exactly.
+
+### Email flows (step 54, migration 0028)
+
+What step 54 sends, and the rules around it. The web pages come in 54b; this is the api (54a).
+
+**Invitations by email.**
+- `POST /api/admin/invitations` takes `sendEmail`. With it, the link and its email are made in **one transaction** and the
+  answer carries **no token** (`emailed: true`): a link that went by email is never also shown. Without it (or when an admin
+  unticks the box), the answer is exactly 0.3's: the link is shown once. `sendEmail` with email not set up is
+  `409 mail_not_configured`, and no link is made.
+- **Resend** (`POST /api/admin/links/:id/resend`, invitations only, the same who-may rules as "Make a new link") gives the
+  same row a **fresh token** and restarts its 7 days, then queues a new email. The old email's link stops working at once.
+- Invitations open at the upgrade to 0.4 keep working as shown-once links; nothing is emailed for them. Resend sends one.
+- The Users page says, per open link, how it went out (`delivery`: shown or email) and the state of its latest email
+  (`mail`: waiting, sent, failed, cancelled), read through `kinship_auth.list_link_mail()` (admins only; status and time,
+  never the address, subject or error, which stay on Storage & email). How a link went out is **not a column**: an invitation
+  is "email" when an outbox row carries its current token's hash, so it cannot drift from what was really queued. A
+  set-password link has an `origin` column (`admin`, `email`) because its lifetime and the password trace depend on it.
+
+**Every email link is tied to its link.** `mail_outbox.link_token_hash` holds the SHA-256 of the token the email carries
+(never the token). Before each claim the sender cancels any waiting message whose link is no longer open, that is used,
+revoked, replaced (resend, "Make a new link", a newer reset) or expired. "Open" is judged in the database by the link's own
+clock (`account_links.expires_at > now()`), so **each time is still stored and compared on one clock**: links keep the
+database's (as since 0011), the outbox keeps the api's (0027), and an emailed link's expiry is never copied into the outbox's
+`expires_at`. A link that dies in the second or two while its email is being handed to the provider cannot be recalled. The
+tests run with the api's clock a year ahead of the database's and a year behind it.
+
+**"Forgot password?"** (`POST /api/auth/reset-request {email}`, public).
+- The answer is **202 `{"status":"sent"}` for every address**, with `no-store`, and it is sent **before anything is looked
+  up**: the route replies, then does the work. Whether an account exists, is disabled or was emailed cannot show in the
+  answer, its headers or its timing. The test proves the order with a gate in front of the lookup (the whole answer arrives
+  while the gate is shut), not with a timing threshold, and compares the answers for every kind of address byte for byte.
+- The work after the reply catches every error and logs only the outbox id or the error's class, never the address or a
+  token.
+- For an **enabled** account with that address, `request_password_reset()` replaces every open set-password link (an
+  admin's included) with one that lasts **1 hour**, and the email is queued in the same transaction. Any other address
+  changes nothing.
+- **Silent limits** (in memory, nothing in the answer changes): 3 an hour per address (the normalised email, whether or not
+  an account has it, so known and unknown addresses use memory the same way; at most 10,000 remembered), 10 in 15 minutes
+  per IP address, 100 an hour for the install. The plain cap of 30 requests a minute per IP address stays; its 429 counts
+  requests from one client only, whatever address they ask about.
+- It sends only when `resetByEmailAvailable()`: email is set up, and sign-in is not by single sign-on only (step 56 passes
+  its OIDC setting; until then it is never). `GET /api/auth/options` answers `{resetByEmail}` and nothing else about the
+  install, with `no-store`, so the sign-in page can offer the link or keep 0.3's "ask an admin".
+
+**One live set-password link per account (decision 10).** An emailed reset replaces an admin's open set-password link, and an
+admin's new link replaces an emailed one: `create_reset_link` revokes the open one instead of answering `link_exists`. "Make
+a new link" on an emailed reset turns it into an admin link (24 hours, shown once).
+
+- **The abuse case, said plainly.** Anyone who knows an address can ask for resets for it, inside the silent limits. Each
+  request cancels the account's open set-password link, an admin's included, and three of them use up the address's
+  allowance for an hour, so the owner's own request in that hour sends nothing. Nobody gains access this way (the links go
+  only to the account's own mailbox), but it can get in the way. The recovery: the admin makes another set-password link (an
+  admin's link is not limited), or the person asks an admin, as in 0.3.
+
+**The "password changed" notice.**
+- Sent for **every** password change except setup and an accepted invitation (those are the first password): the owner's own
+  change, an admin's set-password link used, an emailed reset used, and the CLI `kinship set-password` when email is set up.
+  It is a security notice and cannot be turned off. It is queued in the same transaction as the change.
+- It says when, in **UTC** (the api has no reader's time zone; step 57 may use `app_settings.time_zone`).
+- The CLI queues it as the owner role and does not send: the api's job sends it within a minute.
+- It carries a fresh **"Secure my account"** link, but it is **not tied to that link**: a security notice is always
+  delivered, even when a newer notice has already replaced its button's link (that button then gets "this link does not
+  work", and the newest notice's works).
+
+**"Secure my account"** (lock, then reset).
+- A third link kind, `secure`: 256 bits, only its hash stored, 7 days, **one open per account** (each notice's link replaces
+  the one before), in the fragment (`/secure#<token>`). `issue_secure_link()` works only in the transaction that changed the
+  password (`password_changed_at` is that transaction's time), so the app role cannot make one for an account whose password
+  did not just change. No admin function lists, regenerates or revokes a secure link.
+- **Using it** (`POST /api/links/secure {token}`, one atomic function, the link limiters as for every link): every session
+  of the account is deleted, its open set-password and secure links are revoked, `users.password_locked_at` is set, and a
+  1-hour set-password link is emailed to the account's own address. Nobody chooses a password on the secure page:
+  whoever holds the link can only lock the account, and the way back in goes to the owner's mailbox. Used twice, expired,
+  unknown, or for a disabled account: `invalid_link`.
+- **The web page must not act on load** (54b): it reads the fragment, clears it, explains, and only a click on "Yes, secure my
+  account" posts. Mail scanners and link previews that run scripts cannot lock anyone out by opening the link.
+- **A locked account** signs in exactly like a wrong password: `find_login` gives no row, so sign-in runs the same dummy
+  argon2 check as for an unknown address (tested the same way: the password check is counted and given the dummy hash).
+- **Every way to set a password clears the lock**: the emailed reset, an admin's set-password link and the CLI. With email
+  down, the CLI still gets a locked SuperAdmin back in.
+- The lock touches nothing else: not the person link, the role or the data.
+
+**Links in emails** are only `PUBLIC_URL` + `/invite#`, `/reset#` or `/secure#` + the token. A token travels in request
+bodies only, which are not logged. The template samples use the same form.
+
+**Housekeeping.** The hourly session clean-up also deletes set-password and secure links that finished (used, revoked or
+expired) more than 30 days ago. Accepted invitations are kept ("Invited by" reads them). A restore still revokes every open
+link, so no link from an archive works after a restore.
+
+**Expand only.** 0028 adds the `secure` kind, `origin`, `users.password_locked_at`, `mail_outbox.link_token_hash` and
+`reset_email` as a way a password changed, and replaces functions keeping their signatures. The old 8-argument
+`kinship_mail_enqueue` stays beside the new 9-argument one.
 
 ## Consequences
 - An install with no mail settings runs as before. The two new tables exist and stay empty.

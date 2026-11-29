@@ -13,6 +13,11 @@ import type { UntypedDb } from './db.js';
 import { hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from './auth/passwords.js';
 import { BACKUP_USAGE, runBackupCommand } from './cli-backup.js';
 import type { BackupCliDeps } from './cli-backup.js';
+import type { Kysely } from 'kysely';
+import type { Database } from './db.js';
+import { queuePasswordChanged } from './mail/flows.js';
+import type { FlowDeps } from './mail/flows.js';
+import { createMailService } from './mail/outbox.js';
 
 export interface CliDeps {
   /** Opens the owner connection. Called only for commands that need the database. */
@@ -23,6 +28,11 @@ export interface CliDeps {
   err: (text: string) => void;
   /** What the backup commands use (the full configuration, the tools, a way to ask for a passphrase). */
   backup?: Partial<BackupCliDeps>;
+  /**
+   * Email, for the "password changed" notice (step 54). Undefined or not set up: no notice. The notice is queued in the same
+   * transaction as the change; the api's job runner sends it within a minute (this command does not send email itself).
+   */
+  mail?: () => FlowDeps;
 }
 
 const USAGE = `Usage:
@@ -30,29 +40,45 @@ const USAGE = `Usage:
   kinship set-password <email> --password-stdin  read the new password from standard input
 ${BACKUP_USAGE}
 
-set-password sets a new password for an account, signs it out everywhere and retires its open set-password link. For when
-someone is locked out and email recovery is not available.`;
+set-password sets a new password for an account, signs it out everywhere, retires its open set-password and secure links,
+and unlocks it if "Secure my account" locked it. When email is set up, the account's owner gets the "password changed" notice.
+For when someone is locked out and email recovery is not available.`;
 
 const BACKUP_COMMANDS = ['backup', 'backup-list', 'backup-verify', 'backup-decrypt', 'restore'];
 
-/** Sets a new password hash and removes all of the account's sessions. Returns false when no such account. */
-export async function setUserPassword(db: UntypedDb, email: string, passwordHash: string): Promise<boolean> {
-  const result = await sql<{ id: string }>`
-    with changed as (
+/**
+ * Sets a new password hash, removes all of the account's sessions, retires its open set-password and secure links and clears a
+ * "Secure my account" lock. Returns the account's id and whether it was locked, or undefined when there is no such account.
+ */
+export async function changeUserPassword(
+  db: UntypedDb,
+  email: string,
+  passwordHash: string,
+): Promise<{ id: string; wasLocked: boolean } | undefined> {
+  const result = await sql<{ id: string; was_locked: boolean }>`
+    with before as (
+      select id, password_locked_at is not null as was_locked from users where email = lower(${email.trim()}) for update
+    ), changed as (
       update users
          set password_hash = ${passwordHash}, password_changed_at = now(), password_changed_via = 'cli',
-             updated_at = now()
-       where email = lower(${email.trim()})
+             password_locked_at = null, updated_at = now()
+       where id in (select id from before)
       returning id
     ), signed_out as (
       delete from sessions where user_id in (select id from changed)
     ), links_retired as (
       update account_links set revoked_at = now()
-       where kind = 'reset' and accepted_at is null and revoked_at is null
+       where kind in ('reset', 'secure') and accepted_at is null and revoked_at is null
          and user_id in (select id from changed)
     )
-    select id from changed`.execute(db);
-  return result.rows.length > 0;
+    select c.id, b.was_locked from changed c join before b on b.id = c.id`.execute(db);
+  const row = result.rows[0];
+  return row ? { id: row.id, wasLocked: row.was_locked } : undefined;
+}
+
+/** Sets a new password hash and removes all of the account's sessions. Returns false when no such account. */
+export async function setUserPassword(db: UntypedDb, email: string, passwordHash: string): Promise<boolean> {
+  return (await changeUserPassword(db, email, passwordHash)) !== undefined;
 }
 
 export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
@@ -89,20 +115,33 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   }
 
   const db = deps.openDb();
-  let disabled: boolean | undefined;
+  const passwordHash = await hashPassword(password);
+  let done: { id: string; wasLocked: boolean; noticed: boolean; disabled: boolean } | undefined;
   try {
-    if (!(await setUserPassword(db, email, await hashPassword(password)))) {
-      deps.err(`There is no account with the email ${email}.`);
-      return 1;
-    }
-    const state = await sql<{ disabled_at: Date | null }>`
-      select disabled_at from users where email = lower(${email.trim()})`.execute(db);
-    disabled = state.rows[0]?.disabled_at != null;
+    done = await db.transaction().execute(async (trx) => {
+      const changed = await changeUserPassword(trx, email, passwordHash);
+      if (!changed) return undefined;
+      const flow = deps.mail?.();
+      // The notice, in the same transaction (issue_secure_link only works right after the change). As the owner role.
+      const noticed = flow
+        ? (await queuePasswordChanged(trx as unknown as Kysely<Database>, flow, changed.id, new Date())) !== undefined
+        : false;
+      const state = await sql<{ disabled_at: Date | null }>`
+        select disabled_at from users where id = ${changed.id}`.execute(trx);
+      return { ...changed, noticed, disabled: state.rows[0]?.disabled_at != null };
+    });
   } finally {
     await db.destroy();
   }
+  if (!done) {
+    deps.err(`There is no account with the email ${email}.`);
+    return 1;
+  }
   deps.out(`Password changed for ${email.trim().toLowerCase()}. That account was signed out everywhere.`);
-  if (disabled) deps.out('That account is disabled. It cannot sign in until an admin enables it in Admin → Users.');
+  if (done.wasLocked) deps.out('That account was locked by "Secure my account". The new password unlocks it.');
+  if (done.noticed) deps.out('Its owner will get a "password changed" email within a minute or two.');
+  if (done.disabled)
+    deps.out('That account is disabled. It cannot sign in until an admin enables it in Admin → Users.');
   return 0;
 }
 
@@ -151,6 +190,11 @@ async function readStdin(): Promise<string> {
 async function main(): Promise<void> {
   const deps: CliDeps = {
     openDb: () => createOwnerDb(loadConfig().db),
+    mail: () => {
+      const config = loadConfig();
+      // Queueing only: the service never sends from here (no drain, no kick), so it needs no connection of its own.
+      return { mail: createMailService({ config: config.mail, log: () => {} }), publicUrl: config.publicUrl };
+    },
     readPassword: async ({ fromStdin }) => {
       if (fromStdin) return readStdin();
       if (!process.stdin.isTTY) {
