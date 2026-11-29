@@ -105,7 +105,12 @@ KinShip speaks plain HTTP on one port. Put a reverse proxy in front of it for HT
 
 Email is optional. Without it KinShip works as before: invitation and set-password links are shown once for you to pass on.
 
-**What is sent today.** In this version KinShip sends only test emails: **Send test to me** on **Admin → Storage & email**, and the test button on **Admin → Emails** (where a SuperAdmin edits the wording of each email). Invitations, password resets and notices by email come in a later release; until then setting up email changes nothing for anyone else.
+**What is sent.** With email set up, KinShip sends:
+
+- **"Your password was changed"** to the account's owner whenever its password changes: by the owner, with a set-password link, or with `kinship set-password`. Not when the tree is set up or an invitation is accepted (that is the first password). It is a security notice and cannot be turned off. Its **Secure my account** button signs the account out everywhere, locks it, and emails a 1-hour link to choose a new password (see "Lost your password").
+- **Test emails:** **Send test to me** on **Admin → Storage & email**, and the test button on **Admin → Emails** (where a SuperAdmin edits the wording of each email).
+
+Every link in an email starts with `PUBLIC_URL`, and its secret part comes after a `#`, so it never reaches a server log.
 
 ### The settings
 
@@ -226,7 +231,9 @@ The sign-in page says "Forgot your password? Ask an admin for a set-password lin
 
 **Anyone who is not a SuperAdmin:** ask an admin. On **Admin → Users**, **Set-password link** makes a 24-hour link for that account (a Family Admin can do this for Members and Users; a SuperAdmin for anyone but themselves). Using it signs the account out everywhere, and the account's **My settings** page shows that an admin set the password.
 
-**A SuperAdmin who is locked out** (the only admin of a family always is one): whoever runs the server sets a new password from the command line; it asks twice, shows nothing, and signs that account out everywhere:
+**An account locked by "Secure my account"** (the button in the "password changed" email): any new password unlocks it, from the 1-hour link that button emailed, an admin's set-password link, or the command below. Until then it cannot sign in, and the sign-in page says "wrong password" as for any wrong password.
+
+**A SuperAdmin who is locked out** (the only admin of a family always is one): whoever runs the server sets a new password from the command line; it asks twice, shows nothing, signs that account out everywhere and unlocks it. It works with email off too:
 
 ```sh
 docker compose exec -it api kinship set-password you@example.com

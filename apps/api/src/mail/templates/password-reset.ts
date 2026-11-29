@@ -72,6 +72,6 @@ export const passwordReset: TemplateDef<PasswordResetParams> = {
     email: 'marcus@hale.example',
     tree: 'Hale Family',
     expires: '1 hour',
-    link: `${publicUrl}/reset/SAMPLE-not-a-real-link`,
+    link: `${publicUrl}/reset#SAMPLE-not-a-real-link`,
   }),
 };

@@ -89,7 +89,9 @@ export interface Database {
     /** When the account last signed in, and how its password last changed (0011). null: unknown (older than 0011). */
     last_sign_in_at: Date | null;
     password_changed_at: Date | null;
-    password_changed_via: 'setup' | 'self' | 'admin_link' | 'cli' | 'invitation' | null;
+    password_changed_via: 'setup' | 'self' | 'admin_link' | 'cli' | 'invitation' | 'reset_email' | null;
+    /** Set by "Secure my account" (0028); the app role has no grant on it (sign-in reads it through find_login). */
+    password_locked_at: Date | null;
     /** Null while the account is active (migration 0019). Set by kinship_auth.disable_account only. */
     disabled_at: Date | null;
     /** What this account last saw of What's new, and the SuperAdmin's banner and backup ticks per version (0014). */

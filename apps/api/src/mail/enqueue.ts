@@ -50,6 +50,8 @@ export interface TemplatedMail<K extends MailTemplateId> {
   params: TemplateParams[K];
   /** When the link inside stops working: the message is cancelled rather than sent after this. */
   expiresAt?: Date | null;
+  /** The SHA-256 of the account link's token inside: the message is cancelled once that link is no longer open. */
+  linkTokenHash?: string | null;
 }
 
 /** Renders with the overrides and queues the message in the caller's transaction. Returns the outbox id. */
@@ -68,5 +70,6 @@ export async function enqueueTemplate<K extends MailTemplateId>(
     text: rendered.text,
     html: rendered.html,
     expiresAt: message.expiresAt ?? null,
+    linkTokenHash: message.linkTokenHash ?? null,
   });
 }

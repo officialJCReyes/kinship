@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { AcceptLinkRequest, LinkLookup, LinkLookupRequest } from '@kinship/shared';
+import type {
+  AcceptLinkRequest,
+  LinkLookup,
+  LinkLookupRequest,
+  SecureAccountRequest,
+  SecureAccountResponse,
+} from '@kinship/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { GuardSet } from '../auth/limiter.js';
-import { acceptInvitation, acceptReset, lookupLink } from '../auth/links.js';
+import { acceptInvitation, acceptReset, lookupLink, useSecureLink } from '../auth/links.js';
 import { hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../auth/passwords.js';
-import { hashToken } from '../auth/tokens.js';
+import { generateLinkToken, hashToken } from '../auth/tokens.js';
+import { mailReady, queuePasswordChanged, queueReset } from '../mail/flows.js';
 import { ApiError, fromDatabaseError } from '../errors.js';
 import { readMe, startSession } from './auth.js';
 import { retrySeconds, sleep } from './shared.js';
@@ -78,7 +85,7 @@ export function registerLinkRoutes(app: FastifyInstance, deps: RouteDeps): void 
               expiresAt: link.expiresAt.toISOString(),
             }
           : {
-              kind: 'reset',
+              kind: link.kind,
               treeName: link.treeName,
               displayName: link.displayName,
               expiresAt: link.expiresAt.toISOString(),
@@ -112,7 +119,8 @@ export function registerLinkRoutes(app: FastifyInstance, deps: RouteDeps): void 
 
       // The token first: a bad link costs one indexed lookup, no argon2.
       const link = await lookupLink(db, tokenHash);
-      if (!link) return invalidLink(request, reply);
+      // A secure link never sets a password: it has its own route, and only locks the account.
+      if (!link || link.kind === 'secure') return invalidLink(request, reply);
 
       if (body.password.length < MIN_PASSWORD_LENGTH) {
         return reply.code(400).send({ error: 'password_too_short', minLength: MIN_PASSWORD_LENGTH });
@@ -131,9 +139,15 @@ export function registerLinkRoutes(app: FastifyInstance, deps: RouteDeps): void 
             passwordHash: await hashPassword(body.password),
           });
         } else {
-          // A set-password link: the password changes, every old session of the account is deleted, and this
-          // browser gets a fresh one.
-          userId = await acceptReset(db, tokenHash, await hashPassword(body.password));
+          // A set-password link: the password changes, every old session of the account is deleted, a lock from a secure
+          // link is cleared, and this browser gets a fresh session. The "password changed" notice goes with it.
+          const passwordHash = await hashPassword(body.password);
+          const done = await db.transaction().execute(async (trx) => {
+            const id = await acceptReset(trx, tokenHash, passwordHash);
+            return { id, queued: await queuePasswordChanged(trx, deps.flow, id, new Date()) };
+          });
+          userId = done.id;
+          if (done.queued) deps.flow.mail?.kick();
         }
       } catch (error) {
         // Lost a race (another accept, a revoke, the email or the person taken meanwhile): the same generic answer.
@@ -147,6 +161,43 @@ export function registerLinkRoutes(app: FastifyInstance, deps: RouteDeps): void 
       const me = await readMe(db, userId);
       void reply.code(201);
       return me;
+    },
+  );
+
+  // "Secure my account" (from the "password changed" notice). Only a POST from the page's button uses the link; opening the
+  // page does nothing. The account is signed out everywhere, its open links are retired, it is locked (sign-in fails like a
+  // wrong password), and a 1-hour set-password link goes to its own address. Whoever has the link can lock the account, never
+  // take it: the way back in goes to the owner's mailbox (or an admin's set-password link, or the CLI).
+  app.post(
+    '/api/links/secure',
+    {
+      config: { rateLimit: requestLimit },
+      schema: {
+        body: { type: 'object', required: ['token'], additionalProperties: false, properties: { token: tokenSchema } },
+      },
+    },
+    async (request, reply): Promise<SecureAccountResponse | undefined> => {
+      const limited = await tooMany(request, reply);
+      if (limited) return limited;
+      const { token } = request.body as SecureAccountRequest;
+      const resetToken = generateLinkToken();
+      const mail = deps.flow.mail;
+      let emailed: boolean;
+      try {
+        emailed = await db.transaction().execute(async (trx) => {
+          const recipient = await useSecureLink(trx, hashToken(token.trim()), hashToken(resetToken));
+          if (!mailReady(mail)) return false;
+          await queueReset(trx, { ...deps.flow, mail }, recipient, resetToken);
+          return true;
+        });
+      } catch (error) {
+        const known = error instanceof ApiError ? error : fromDatabaseError(error);
+        if (known?.code === 'invalid_link') return invalidLink(request, reply);
+        throw error;
+      }
+      limiters.linkIp.reset(request.ip);
+      if (emailed) mail?.kick();
+      return { status: 'secured', emailed };
     },
   );
 }

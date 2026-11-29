@@ -4,6 +4,15 @@ Notes for upgrading from one release to the next, newest first. Read the section
 
 ## Unreleased (will become 0.4.0)
 
+### Database: migration 0028 adds what the email flows need (nothing to do)
+
+Migration 0028 prepares invitations, password resets and the "password changed" notice by email. It only adds: a third kind of account link (`secure`, for the **Secure my account** button in the notice), where a set-password link came from (`origin`: an admin, or by email), a lock an account can have (`users.password_locked_at`, set only by that button), the link a queued email carries (`mail_outbox.link_token_hash`, a hash, never the link), and `reset_email` as a way a password changed. No row changes meaning.
+
+- **Links that are open when you upgrade keep working** as before, shown once: invitations last their 7 days, set-password links their 24 hours. Nothing is emailed for them.
+- **One set-password link per account.** An admin's new set-password link now replaces one that is still open (before, the page said the account already had one). A set-password link sent by email lasts 1 hour.
+- **With email set up**, changing a password now sends its owner a "password changed" email (not for setup or a new account's first password), including `kinship set-password` on the command line. Without email nothing new is sent.
+- **If "Secure my account" locked an account**, any new password unlocks it: the emailed link, an admin's set-password link, or `kinship set-password`.
+
 ### Database: migration 0027 lets the outbox keep one clock (nothing to do)
 
 Migration 0027 replaces one database function, the one that queues an email, so that it takes the time from KinShip instead of from the database. No table and no data change; an email already waiting keeps its times. It only matters if the database's clock and the api's clock disagree, which before 0027 could hold back a just-queued email until the next minute.
@@ -38,7 +47,7 @@ An empty result means nothing was kept aside. For each row that is there, open t
 docker compose exec db psql -U kinship -d kinship -c "DELETE FROM people_surname_particle_leftover WHERE person_id = '<id>';"
 ```
 
-The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0027.tar.enc` from 0.3.0); it still holds both columns.
+The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0028.tar.enc` from 0.3.0); it still holds both columns.
 
 ## 0.3.0
 

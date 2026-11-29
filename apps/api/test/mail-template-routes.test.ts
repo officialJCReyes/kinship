@@ -54,7 +54,7 @@ async function setup(config: MailConfig, now?: () => number): Promise<Setup> {
           template: 'invitation',
           to: 'sofia@hale.example',
           toUserId: null,
-          params: { ...TEMPLATES.invitation.sample(PUBLIC_URL), link: `${PUBLIC_URL}/invite/abc` },
+          params: { ...TEMPLATES.invitation.sample(PUBLIC_URL), link: `${PUBLIC_URL}/invite#abc` },
           expiresAt: new Date(Date.now() + 7 * 86_400_000),
         }),
       })),
@@ -262,7 +262,7 @@ describe('the template routes', () => {
     const preview = draft.body as MailPreview;
     expect(preview.subject).toBe('Draft for Marcus Hale');
     expect(preview.html).toContain('Draft &lt;b&gt;intro&lt;/b&gt;');
-    expect(preview.text).toContain(`Accept invitation: ${PUBLIC_URL}/invite/SAMPLE-not-a-real-link`);
+    expect(preview.text).toContain(`Accept invitation: ${PUBLIC_URL}/invite#SAMPLE-not-a-real-link`);
     // The draft was not saved, and nothing was queued or created.
     const saved = (await s.as('superadmin', 'GET', `${BASE}/invitation`)).body as MailTemplateDetail;
     expect(saved.overrides).toEqual({ subject: 'Saved subject' });
@@ -292,7 +292,7 @@ describe('the template routes', () => {
       subject: 'Test: Reset your KinShip password',
     });
     expect(s.transport.sent[0]?.text).toContain('SAVED HEADING');
-    expect(s.transport.sent[0]?.text).toContain('/reset/SAMPLE-not-a-real-link');
+    expect(s.transport.sent[0]?.text).toContain('/reset#SAMPLE-not-a-real-link');
     const outbox = await sql<{ template: string }>`select template from mail_outbox`.execute(s.t.owner);
     expect(outbox.rows).toEqual([{ template: 'test' }]);
     for (const body of [{ to: 'stranger@elsewhere.example' }, { recipient: 'stranger@elsewhere.example' }]) {
@@ -320,7 +320,7 @@ describe('the template routes', () => {
     const sent = s.transport.sent.find((m) => m.to === 'sofia@hale.example');
     expect(sent?.subject).toBe('Come and see the Hale Family tree');
     expect(sent?.text).toContain('Saved intro from Marcus Hale.');
-    expect(sent?.text).toContain(`Accept invitation: ${PUBLIC_URL}/invite/abc`);
+    expect(sent?.text).toContain(`Accept invitation: ${PUBLIC_URL}/invite#abc`);
     expect(sent?.html).toContain(`${PUBLIC_URL}/email/logo.png`);
   });
 });

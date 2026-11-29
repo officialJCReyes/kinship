@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // "Your password was changed" (design/kinship-email-templates.md section 3). A security notice: it cannot be turned off, and
-// its "if this was not you" text may be reworded but never emptied. The "Secure my account" button appears only when the
-// caller passes a link (step 54 decides whether that route exists); without one the email says to ask a family admin.
+// its "if this was not you" text may be reworded but never emptied. Step 54 always passes a "Secure my account" link
+// (PUBLIC_URL + /secure# + the token); without one (a caller that has none) the email says to ask a family admin.
 import type { MailNode } from '../layout.js';
 import type { TemplateDef } from '../render.js';
 
@@ -11,7 +11,7 @@ export interface PasswordChangedParams {
   tree: string;
   /** When it changed, already written for the reader: "Nov 14, 2026 at 5:42 PM". */
   when: string;
-  /** "Secure my account" (signs out everywhere and asks for a new password), or null when there is no such link yet. */
+  /** "Secure my account" (signs out everywhere, locks, and emails a set-password link), or null when there is none. */
   secureLink: string | null;
 }
 
@@ -49,7 +49,7 @@ export const passwordChanged: TemplateDef<PasswordChangedParams> = {
       nodes.push({ kind: 'button', label: 'Secure my account', url: p.secureLink });
       nodes.push({
         kind: 'small',
-        text: `This signs out every device and asks you to choose a new password. If the button does not work, copy this address into your browser: ${p.secureLink}`,
+        text: `This signs you out on every device, locks your account and emails you a link to choose a new password. If the button does not work, copy this address into your browser: ${p.secureLink}`,
       });
     }
     nodes.push({
@@ -64,5 +64,11 @@ export const passwordChanged: TemplateDef<PasswordChangedParams> = {
       ],
     };
   },
-  sample: () => ({ name: 'Marcus Hale', tree: 'Hale Family', when: 'Nov 14, 2026 at 5:42 PM', secureLink: null }),
+  // Step 54 always sends the button, so the preview shows it too.
+  sample: (publicUrl) => ({
+    name: 'Marcus Hale',
+    tree: 'Hale Family',
+    when: 'Nov 14, 2026 at 5:42 PM UTC',
+    secureLink: `${publicUrl}/secure#SAMPLE-not-a-real-link`,
+  }),
 };

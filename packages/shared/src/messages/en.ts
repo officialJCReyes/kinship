@@ -581,6 +581,7 @@ export const en = {
   'error.account_disabled': 'That account is disabled. Enable it first.',
   'error.account_not_disabled': 'Only a disabled account can be deleted. Disable it first.',
   'error.confirmation_mismatch': 'The email address you typed does not match this account.',
+  'error.not_an_invitation': 'Only an invitation can be sent again by email.',
   'error.person_not_found': 'That person was not found.',
   'error.files_unavailable':
     'Photos are not available right now. Ask the SuperAdmin to check Admin → Storage & email → Photos and files.',
@@ -805,6 +806,7 @@ export const en = {
   'password.how.admin_link': 'using a link from an admin',
   'password.how.cli': 'by the person who runs the server',
   'password.how.invitation': 'when the invitation was accepted',
+  'password.how.reset_email': 'using a reset link sent by email',
   'password.unknown': 'Password change not recorded',
   'linkPage.checking': 'Checking your link…',
   'linkPage.invalidTitle': 'This link does not work',

@@ -18,8 +18,8 @@ import { INVITATION_PRIVACY } from '../src/mail/templates/invitation.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const URL_BASE = 'https://tree.hale.example';
-/** The fixed paths a link in an email may use (step 54 builds the real ones on these). */
-const LINK_PATHS = ['/invite/', '/reset/', '/secure/'];
+/** The fixed pages a link in an email may use, the token in the fragment (mail/flows.ts builds the real ones). */
+const LINK_PATHS = ['/invite#', '/reset#', '/secure#'];
 
 type Case = { name: string; mail: RenderedMail };
 
@@ -40,12 +40,15 @@ const CASES: Case[] = [
   },
   { name: 'invitation-family-admin', mail: renderOf('invitation', { ...invite, role: 'familyadmin', note: '   ' }) },
   { name: 'password-reset', mail: renderOf('password_reset', TEMPLATES.password_reset.sample(URL_BASE)) },
-  { name: 'password-changed-no-link', mail: renderOf('password_changed', TEMPLATES.password_changed.sample(URL_BASE)) },
+  {
+    name: 'password-changed-no-link',
+    mail: renderOf('password_changed', { ...TEMPLATES.password_changed.sample(URL_BASE), secureLink: null }),
+  },
   {
     name: 'password-changed-with-link',
     mail: renderOf('password_changed', {
       ...TEMPLATES.password_changed.sample(URL_BASE),
-      secureLink: `${URL_BASE}/secure/SAMPLE-not-a-real-link`,
+      secureLink: `${URL_BASE}/secure#SAMPLE-not-a-real-link`,
     }),
   },
   { name: 'test', mail: renderOf('test', { name: 'Marcus Hale', provider: 'Resend' }) },
@@ -79,7 +82,7 @@ describe('every template, as HTML and as text', () => {
   it('shows "Secure my account" only when the caller passes the link', () => {
     expect(CASES[4]!.mail.text).not.toContain('Secure my account');
     expect(CASES[4]!.mail.html).not.toContain('<a ');
-    expect(CASES[5]!.mail.text).toContain(`Secure my account: ${URL_BASE}/secure/SAMPLE-not-a-real-link`);
+    expect(CASES[5]!.mail.text).toContain(`Secure my account: ${URL_BASE}/secure#SAMPLE-not-a-real-link`);
   });
 });
 
