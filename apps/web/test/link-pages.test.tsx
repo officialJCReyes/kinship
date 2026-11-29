@@ -219,7 +219,7 @@ describe('the set-password page', () => {
     open('/reset');
     renderApp('/reset');
     expect(await screen.findByRole('heading', { name: 'Choose a new password' })).toBeTruthy();
-    expect(screen.getByText(/made this link for Daniel Hale/)).toBeTruthy();
+    expect(screen.getByText(/for Daniel Hale’s account/)).toBeTruthy();
     expect(screen.queryByLabelText('Your name')).toBeNull();
     expect(window.location.href).not.toContain(TOKEN);
     fireEvent.change(screen.getByLabelText('Choose a password'), { target: { value: PASSWORD } });

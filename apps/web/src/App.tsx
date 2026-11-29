@@ -21,7 +21,9 @@ import { AdminUpdatesPage } from './pages/AdminUpdatesPage.js';
 import { AdminUsersPage } from './pages/AdminUsersPage.js';
 import { DeploymentPage } from './pages/DeploymentPage.js';
 import { HomePage } from './pages/HomePage.js';
+import { ForgotPage } from './pages/ForgotPage.js';
 import { LinkPage } from './pages/LinkPage.js';
+import { SecurePage } from './pages/SecurePage.js';
 import { RelationshipPage } from './pages/RelationshipPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { NoticeList, NoticeProvider } from './notices.js';
@@ -183,9 +185,12 @@ export function App() {
         >
           <Route path="/setup" element={<SetupRoute />} />
           <Route path="/login" element={<LoginRoute />} />
-          {/* Invitations and set-password links: for people who are not signed in, so outside RequireSignIn. */}
+          {/* Invitations, set-password links, "Secure my account" and "Forgot password?": for people who are not signed in,
+              so outside RequireSignIn. */}
           <Route path="/invite" element={<LinkPage />} />
           <Route path="/reset" element={<LinkPage />} />
+          <Route path="/secure" element={<SecurePage />} />
+          <Route path="/forgot" element={<ForgotPage />} />
           <Route element={<RequireSignIn />}>
             <Route path="/" element={<HomePage />} />
             <Route path="/tree" element={<TreeIndexPage />} />
