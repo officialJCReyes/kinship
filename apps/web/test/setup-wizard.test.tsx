@@ -341,6 +341,7 @@ describe('Review and Create my tree', () => {
       password: GOOD,
       treeName: 'Hale Family',
       settings: { colorScheme: 'graphite' },
+      checkUpdates: true,
       family: {
         you: {
           givenName: 'Marcus',

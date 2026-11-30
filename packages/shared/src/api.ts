@@ -104,6 +104,11 @@ export interface SetupRequest {
   family?: SetupFamily;
   /** The new account's own display settings, for example the color scheme picked in the wizard. Same rules as PATCH /api/auth/me. */
   settings?: Partial<UserSettings>;
+  /**
+   * The Review step's "Check for new versions" switch, saved with the account in the same transaction. Left out, the switch
+   * stays as it is (on, on a new install).
+   */
+  checkUpdates?: boolean;
 }
 
 /** Every error code the API can answer with, as `{ error: <code> }` (and `retryAfterSeconds`, `minLength` or `details` where noted). */

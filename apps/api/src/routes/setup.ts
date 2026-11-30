@@ -2,6 +2,7 @@
 import { parseUserSettings, SETTING_ERROR_CODES } from '@kinship/shared';
 import type { SetupCheckRequest, SetupRequest, UserSettings } from '@kinship/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { sql } from 'kysely';
 import {
   checkSetupToken,
   completeSetup,
@@ -15,7 +16,8 @@ import { hashToken } from '../auth/tokens.js';
 import { ApiError } from '../errors.js';
 import { cleanName } from '../people/names.js';
 import { parseSetupFamily } from '../people/setup-family.js';
-import { withUserTransaction } from '../request-context.js';
+import { USER_SETTING } from '../request-context.js';
+import { writeUpdateSettings } from '../updates/settings.js';
 import { settingsColumns, signedIn, startSession } from './auth.js';
 import { isValidEmail, normalizeEmail, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
@@ -85,6 +87,8 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
               },
             },
             settings: { type: 'object', additionalProperties: true },
+            // The Review step's "Check for new versions" switch. Saved with the account, in the same transaction.
+            checkUpdates: { type: 'boolean' },
             // Checked field by field in parseSetupFamily, so an error can name the field.
             family: { type: 'object', additionalProperties: true },
           },
@@ -141,20 +145,36 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
       // The wizard's family: checked in full before anything is hashed or written (ApiError carries the field).
       const family = body.family === undefined ? undefined : parseSetupFamily(body.family);
 
+      // The account, the tree, the family, the account's display settings and the update-check choice: one transaction, before
+      // any session starts. If any part fails nothing is kept. (The update-check choice used to be a second call after setup,
+      // which needs a full session; since step 55 a new SuperAdmin has only a half-signed-in one, so that call was refused.)
+      // A request without `checkUpdates` (an older web build, a script) leaves the switch as it is: on, on a new install.
       let userId: string;
       try {
         const passwordHash = await hashPassword(body.password);
-        userId = family
-          ? await completeSetupFamily(db, {
-              tokenHash,
-              email,
-              displayName,
-              passwordHash,
-              treeName,
-              settings: settings ?? {},
-              family,
-            })
-          : await completeSetup(db, { tokenHash, email, displayName, passwordHash, treeName, person });
+        userId = await db.transaction().execute(async (trx) => {
+          const id = family
+            ? await completeSetupFamily(trx, {
+                tokenHash,
+                email,
+                displayName,
+                passwordHash,
+                treeName,
+                settings: settings ?? {},
+                family,
+              })
+            : await completeSetup(trx, { tokenHash, email, displayName, passwordHash, treeName, person });
+          if ((settings && !family) || body.checkUpdates !== undefined) {
+            // The rest is written as the new SuperAdmin, so row-level security applies as for any of their requests.
+            await sql`select set_config(${USER_SETTING}, ${id}, true)`.execute(trx);
+            // The wizard's settings were stored with the account. A scripted install that sends only `settings` saves them here.
+            if (settings && !family) {
+              await trx.updateTable('users').set(settingsColumns(settings)).where('id', '=', id).execute();
+            }
+            if (body.checkUpdates !== undefined) await writeUpdateSettings(trx, { check: body.checkUpdates }, id);
+          }
+          return id;
+        });
       } catch (error) {
         const code = sqlState(error);
         if (code === SETUP_ALREADY_DONE) return reply.code(409).send({ error: 'already_set_up' });
@@ -162,12 +182,6 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
         throw error;
       }
 
-      // The wizard's settings were stored with the account. A scripted install that sends only `settings` saves them here.
-      if (settings && !family) {
-        await withUserTransaction(db, userId, (trx) =>
-          trx.updateTable('users').set(settingsColumns(settings)).where('id', '=', userId).execute(),
-        );
-      }
       const stage = await startSession(deps, request, reply, userId);
       // The first account is a SuperAdmin: the answer is { next: 'enrol' }, and the wizard ends on the enrolment page.
       return reply.code(201).send(await signedIn(db, userId, stage));

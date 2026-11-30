@@ -96,6 +96,7 @@ describe('buildSetupRequest', () => {
       password: 'correct horse battery staple',
       treeName: 'Hale Family',
       settings: { colorScheme: 'slate' },
+      checkUpdates: true,
       family: { you: { givenName: 'Marcus', surname: 'Hale' } },
     });
   });

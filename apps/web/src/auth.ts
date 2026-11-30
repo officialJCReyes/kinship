@@ -78,41 +78,20 @@ export function finishSignIn(client: QueryClient, me: MeResponse): void {
   recordSignIn(client, me);
 }
 
-/** What "Create my tree" does: create the account, then (only when the switch was turned off) turn the update check off. */
-export interface SetupRun {
-  request: SetupRequest;
-  checkUpdates: boolean;
-}
-export interface SetupResult {
-  /** The account, or (always, for the first account, a SuperAdmin) { next: 'enrol' }. */
-  me: SignInResult;
-  /** The update-settings call failed: the check stays on, and the finish screen says so. */
-  updateError?: unknown;
-}
-
+/**
+ * "Create my tree": one request that creates the account, the tree, the family and the update-check choice together. The
+ * answer is the account or, always for the first account (a SuperAdmin), { next: 'enrol' }; nothing else is sent afterwards,
+ * because a half-signed-in session reaches nothing but enrolment (ADR 0043).
+ */
 export function useSetup() {
   const client = useQueryClient();
-  const finish = (me: SignInResult) => {
-    client.setQueryData(setupStatusKey, { needsSetup: false });
-    recordSignIn(client, me);
-  };
-  const mutation = useMutation({
-    mutationFn: async ({ request, checkUpdates }: SetupRun): Promise<SetupResult> => {
-      const me = await api.setup(request);
-      if (checkUpdates) return { me };
-      try {
-        await api.updateUpdateSettings({ check: false });
-        return { me };
-      } catch (error) {
-        return { me, updateError: error };
-      }
-    },
-    // On a failure the page stays, so it can say so; "Continue" then calls finish.
-    onSuccess: ({ me, updateError }) => {
-      if (updateError === undefined) finish(me);
+  return useMutation({
+    mutationFn: (request: SetupRequest) => api.setup(request),
+    onSuccess: (me: SignInResult) => {
+      client.setQueryData(setupStatusKey, { needsSetup: false });
+      recordSignIn(client, me);
     },
   });
-  return { mutation, finish };
 }
 /** Query keys that hold nothing private: setup status, who is signed in, and the public version/health. */
 const KEPT_ON_SIGN_OUT = new Set(['setup', 'auth', 'api']);
