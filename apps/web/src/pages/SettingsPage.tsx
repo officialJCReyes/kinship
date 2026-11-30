@@ -28,6 +28,7 @@ import { displayName } from '../lib/names.js';
 import { passwordTrace } from '../lib/password-trace.js';
 import { useUpdateSettings } from '../lib/settings.js';
 import { usePersonDetail } from '../people/queries.js';
+import { TwoStepCard } from './TwoStepCard.js';
 
 /** A fixed, fictional date for the live example: the day and the month differ, so every format reads differently. */
 const EXAMPLE_DATE = { value: '2026-03-09', precision: 'exactly' } as const;
@@ -320,6 +321,7 @@ export function SettingsPage() {
       </Section>
 
       <AccountCard user={user} />
+      <TwoStepCard user={user} />
     </div>
   );
 }

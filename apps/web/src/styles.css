@@ -3333,14 +3333,47 @@ fieldset.link-children label {
 }
 
 /* Two-step sign-in (step 55): the enrolment page and the recovery codes. Works at 360 px; buttons keep 36 px. */
-.enrol .actions {
+.enrol .actions,
+.two-step .actions {
   justify-content: flex-start;
   align-items: center;
   margin-bottom: 12px;
 }
 
-.enrol .actions .button {
+.enrol .actions .button,
+.two-step .actions .button {
   min-height: 36px;
+}
+
+/* My settings → Two-step sign-in (step 55c). The status and alert lines keep their height whether or not they hold a message,
+   and each panel replaces the buttons in place, so nothing above moves when the codes appear. */
+.two-step-status,
+.two-step .alert-slot {
+  min-height: 1.5em;
+  margin: 4px 0;
+}
+
+.two-step-panel {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 4px;
+}
+
+.two-step-panel-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+
+.two-step-panel-title:focus {
+  outline: none;
+}
+
+.two-step .callout.warn {
+  margin: 8px 0;
+}
+
+.two-step .recovery-codes li {
+  min-height: 24px;
 }
 
 .enrol-step {

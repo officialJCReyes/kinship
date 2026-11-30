@@ -188,3 +188,74 @@ test('an account that is not linked to a person has no profile to open', async (
   await page.getByRole('link', { name: 'Browse people' }).click();
   await expect(page.getByRole('link', { name: 'Marcus Hale' })).toBeVisible();
 });
+
+// Step 55c: My settings → Two-step sign-in, at phone width. Last in this file on purpose: confirming a new authenticator gives
+// this browser a new cookie and ends the session it had, which is this worker's shared SuperAdmin session (adminCookies), so
+// nothing after it in this worker may use that session. No sign-in is added; the journeys' worker signs in later with the new
+// secret, which the run keeps (support/totp.ts). Codes typed here: one from the app (new recovery codes), two recovery codes
+// (a replacement given up, then one finished) and the new app's first code.
+test('My settings at 360 px: new recovery codes, a new authenticator given up once, then set up', async ({
+  adminPage: page,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/settings');
+  const card = page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Two-step sign-in' }) });
+  await expect(card.getByText(/^On, with this authenticator since /)).toBeVisible();
+  // Ten at enrolment, one used at the sign-in above.
+  await expect(card.getByText('9 of 10 left')).toBeVisible();
+  // Always on for a SuperAdmin: nothing turns it off.
+  await expect(card.getByRole('button', { name: /turn off|disable/i })).toHaveCount(0);
+  const fits = async () => {
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    for (const button of await card.getByRole('button').all()) {
+      expect((await button.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(36);
+    }
+  };
+  await fits();
+
+  // New recovery codes, with the app's code. Shown once; the run keeps them for later sign-ins.
+  await card.getByRole('button', { name: 'Make new recovery codes' }).click();
+  await card.getByLabel('Code from the app, or a recovery code').fill(await codeFor(ADMIN.email));
+  await card.getByRole('button', { name: 'Make new codes' }).click();
+  const list = card.getByRole('list', { name: 'Recovery codes' });
+  await expect(list.locator('li')).toHaveCount(10);
+  rememberRecoveryCodes(ADMIN.email, await list.locator('li').allTextContents());
+  await expect(card.getByText('Ten new recovery codes made. The old ones no longer work.')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Download (.txt)' })).toBeVisible();
+  await fits();
+  await card.getByRole('button', { name: 'Done' }).click();
+  await expect(card.getByText('10 of 10 left')).toBeVisible();
+
+  const begin = async () => {
+    await card.getByRole('button', { name: 'Set up a new authenticator' }).click();
+    await card.getByLabel('Password').fill(password());
+    await card.getByLabel('Code from the app, or a recovery code').fill(takeRecoveryCode(ADMIN.email));
+    await card.getByRole('button', { name: 'Continue' }).click();
+    await expect(card.getByRole('img', { name: 'QR code for your authenticator app' })).toBeVisible();
+  };
+  // Given up after the new key was shown: the current authenticator stays.
+  await begin();
+  await fits();
+  await card.getByRole('button', { name: 'Keep the current one' }).click();
+  await expect(card.getByText('Nothing changed. Your current authenticator still works.')).toBeVisible();
+  await expect(card.getByText(/^A new authenticator was started but not finished\./)).toBeVisible();
+
+  // Started again and finished: the new key, its first code, ten new recovery codes.
+  await begin();
+  const key = ((await card.getByTestId('totp-secret').textContent()) ?? '').replaceAll(' ', '');
+  rememberSecret(ADMIN.email, key);
+  await card.getByLabel('Code from the new app').fill(await codeFor(ADMIN.email));
+  await card.getByRole('button', { name: 'Switch to the new authenticator' }).click();
+  await expect(card.getByText(/^Two-step sign-in now uses the new authenticator\./)).toBeVisible();
+  const fresh = card.getByRole('list', { name: 'Recovery codes' });
+  await expect(fresh.locator('li')).toHaveCount(10);
+  rememberRecoveryCodes(ADMIN.email, await fresh.locator('li').allTextContents());
+  await fits();
+  await card.getByRole('button', { name: 'Done' }).click();
+  await expect(card.getByText('10 of 10 left')).toBeVisible();
+  // Still signed in (the new cookie), and a reload keeps it.
+  await page.reload();
+  await expect(card.getByText(/^On, with this authenticator since /)).toBeVisible();
+  await expect(card.getByText(/^A new authenticator was started/)).toHaveCount(0);
+});

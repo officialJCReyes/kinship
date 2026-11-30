@@ -81,10 +81,19 @@ export function calls(fetchMock: ReturnType<typeof mockApi>): string[] {
   return fetchMock.mock.calls.map(([input, init]) => `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`);
 }
 
+/** Two-step sign-in in My settings for a SuperAdmin (step 55c): on since a fixed day, every recovery code left. */
+export const TOTP_STATUS = {
+  enabled: true,
+  since: '2026-11-29T12:00:00.000Z',
+  recoveryCodesLeft: 10,
+  replacementPending: false,
+};
+
 /** A normal installation with Marcus signed in. */
 export const signedIn: Record<string, MockRoute> = {
   '/api/setup/status': { status: 200, body: { needsSetup: false } },
   '/api/auth/me': { status: 200, body: ME },
+  '/api/auth/totp/status': { status: 200, body: TOTP_STATUS },
   '/api/version': { status: 200, body: VERSION },
   '/api/health': { status: 200, body: HEALTH_OK },
 };
