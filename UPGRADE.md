@@ -4,7 +4,7 @@ Notes for upgrading from one release to the next, newest first. Read the section
 
 ## Unreleased (will become 0.4.0)
 
-### Two-step sign-in for every SuperAdmin: set it up straight after upgrading (migration 0029)
+### Two-step sign-in for every SuperAdmin: set it up straight after upgrading (migrations 0029 and 0030)
 
 From 0.4.0 every SuperAdmin signs in with their password **and** a 6-digit code from an authenticator app (see "Two-step sign-in for SuperAdmins" in INSTALL.md). Other roles are not affected.
 
@@ -14,7 +14,7 @@ From 0.4.0 every SuperAdmin signs in with their password **and** a 6-digit code 
 - **Restoring a backup from before 0.4.0** brings its SuperAdmins back without two-step sign-in; they set it up again at their next sign-in.
 - **The authenticator secrets are stored in the database**, like the password hashes (ADR 0043 explains why). KinShip's backups are encrypted; a database dump you make by hand is not, so protect it like your `.env`.
 
-Migration 0029 only adds: two tables (`user_totp`, `user_recovery_codes`), a `stage` for each session, and new database functions. It also removes an old form of an internal email function that nothing has used since 0028 (#302). To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0029.tar.enc` from 0.3.0).
+Migration 0029 only adds: two tables (`user_totp`, `user_recovery_codes`), a `stage` for each session, and new database functions. It also removes an old form of an internal email function that nothing has used since 0028 (#302). Migration 0030 only adds database functions, for **My settings → Two-step sign-in** (new recovery codes, and setting up a new authenticator without losing the old one until the new one works). To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0030.tar.enc` from 0.3.0).
 
 ### Database: migration 0028 adds what the email flows need (nothing to do)
 
@@ -59,7 +59,7 @@ An empty result means nothing was kept aside. For each row that is there, open t
 docker compose exec db psql -U kinship -d kinship -c "DELETE FROM people_surname_particle_leftover WHERE person_id = '<id>';"
 ```
 
-The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0029.tar.enc` from 0.3.0); it still holds both columns.
+The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0030.tar.enc` from 0.3.0); it still holds both columns.
 
 ## 0.3.0
 

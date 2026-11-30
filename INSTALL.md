@@ -257,7 +257,11 @@ Every SuperAdmin signs in with their password **and** a 6-digit code from an aut
 
 - **Setting it up.** The first time a SuperAdmin signs in (at the end of the first-run setup, after the upgrade to 0.4.0, or after being made a SuperAdmin) KinShip shows a QR code to scan (or a key to type into the app), asks for the first code, and then shows **ten recovery codes, once**. Copy or download them and keep them apart from the phone. Until a SuperAdmin has done this, **their password alone reaches that setup page**, so do it straight away. **Admin → Users** shows SuperAdmins who have not set it up yet.
 - **Signing in.** After the password, enter the code the app shows. A code works once; a phone up to 30 seconds off is fine. After 5 wrong codes from one network address (15 minutes) or 10 for the account (an hour) the code step waits.
-- **Lost phone, with a recovery code.** On the code step choose **Use a recovery code**. Each works once; the page says how many are left.
+- **Lost phone, with a recovery code.** On the code step choose **Use a recovery code**. Each works once; the page says how many are left. Then set up the new phone in **My settings** (below).
+- **My settings → Two-step sign-in** (SuperAdmins only) shows since when the current authenticator is set up and how many recovery codes are left, with a warning at 3 or fewer. Both of its actions ask for the code from the app or a recovery code, and wrong codes there count against the same limits as the code step:
+  - **Make new recovery codes** replaces all ten (the old ones stop working) and shows the new ones once, with Copy and Download.
+  - **Set up a new authenticator** (a new phone or another app) also asks for your password, then shows a new QR code. **The current authenticator keeps working until you enter the first code from the new one**, so stopping half-way changes nothing. Once it is confirmed the old app stops working and you get ten new recovery codes. Other devices stay signed in.
+  - There is no button to turn two-step sign-in off; only `kinship reset-totp` (below) does that.
 - **Lost phone and no recovery code.** Whoever runs the server turns two-step sign-in off for that account; it deletes the authenticator, the recovery codes and every session, and the next sign-in sets up a new authenticator. Sign in and set it up at once:
 
 ```sh
