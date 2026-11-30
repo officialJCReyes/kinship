@@ -68,7 +68,10 @@ import type {
   SignInResult,
   TotpEnrolConfirmed,
   TotpEnrolStart,
+  TotpRecoveryCodes,
+  TotpReplaceRequest,
   TotpSignedIn,
+  TotpStatus,
   RelationshipResponse,
   TreeResponse,
   UnionInput,
@@ -222,6 +225,34 @@ export async function startEnrolment(): Promise<TotpEnrolStart> {
 export async function confirmEnrolment(code: string): Promise<TotpEnrolConfirmed> {
   const reply = await send('POST', '/api/auth/totp/enrol/confirm', { code });
   if (reply.status !== 200) fail('/api/auth/totp/enrol/confirm', reply);
+  return reply.body as TotpEnrolConfirmed;
+}
+
+/** My settings (step 55c): two-step sign-in's status, for a SuperAdmin. */
+export async function fetchTotpStatus(signal?: AbortSignal): Promise<TotpStatus> {
+  const reply = await send('GET', '/api/auth/totp/status', undefined, signal);
+  if (reply.status !== 200 || !('recoveryCodesLeft' in asRecord(reply.body))) fail('/api/auth/totp/status', reply);
+  return reply.body as TotpStatus;
+}
+
+/** Ten new recovery codes in place of the old ones (shown once). Proof: a current code or an unused recovery code. */
+export async function regenerateRecoveryCodes(code: string): Promise<TotpRecoveryCodes> {
+  const reply = await send('POST', '/api/auth/totp/recovery-codes', { code });
+  if (reply.status !== 200) fail('/api/auth/totp/recovery-codes', reply);
+  return reply.body as TotpRecoveryCodes;
+}
+
+/** "Set up a new authenticator": the password and a code; answers the new key. The old one works until it is confirmed. */
+export async function startReplacement(request: TotpReplaceRequest): Promise<TotpEnrolStart> {
+  const reply = await send('POST', '/api/auth/totp/replace', request);
+  if (reply.status !== 200) fail('/api/auth/totp/replace', reply);
+  return reply.body as TotpEnrolStart;
+}
+
+/** The new app's first code: the new authenticator replaces the old one, with ten new recovery codes (shown once). */
+export async function confirmReplacement(code: string): Promise<TotpEnrolConfirmed> {
+  const reply = await send('POST', '/api/auth/totp/replace/confirm', { code });
+  if (reply.status !== 200) fail('/api/auth/totp/replace/confirm', reply);
   return reply.body as TotpEnrolConfirmed;
 }
 

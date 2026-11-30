@@ -49,6 +49,38 @@ export interface TotpEnrolConfirmed {
   me: MeResponse;
 }
 
+/**
+ * Answer of GET /api/auth/totp/status (a signed-in SuperAdmin; step 55c): two-step sign-in is on (always, for a SuperAdmin),
+ * since when this authenticator was set up, the recovery codes left, and whether a new authenticator is being set up.
+ */
+export interface TotpStatus {
+  enabled: true;
+  since: string;
+  recoveryCodesLeft: number;
+  replacementPending: boolean;
+}
+
+/** From this many recovery codes left down, My settings warns. */
+export const RECOVERY_CODES_LOW = 3;
+
+/** Body of POST /api/auth/totp/recovery-codes: a current code from the app, or an unused recovery code. */
+export type TotpRegenerateRequest = TotpCodeRequest;
+
+/** Answer of POST /api/auth/totp/recovery-codes: ten new codes in place of all the old ones. Shown once. */
+export interface TotpRecoveryCodes {
+  recoveryCodes: string[];
+}
+
+/**
+ * Body of POST /api/auth/totp/replace ("Set up a new authenticator"): the password, and a current code from the app or an
+ * unused recovery code. The answer is a TotpEnrolStart; the old authenticator keeps working until
+ * POST /api/auth/totp/replace/confirm (a TotpCodeRequest with the new app's first code, answered by a TotpEnrolConfirmed).
+ */
+export interface TotpReplaceRequest {
+  password: string;
+  code: string;
+}
+
 export const TOTP_ERROR_CODES = [
   // GET /api/auth/me with a half-signed-in session: which step is missing.
   'totp_required',

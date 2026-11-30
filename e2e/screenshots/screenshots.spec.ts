@@ -222,3 +222,23 @@ test('zoom check, light and dark (not published)', async () => {
     await page.screenshot({ path: join(dir, `${scheme}-zoom-out.png`) });
   }
 });
+
+// My settings → Two-step sign-in (step 55c), light and dark, at desktop and phone width, for the person making the screenshots
+// (not published: the README shows no settings card). Only the card's status is shown; no key and no recovery code is on screen.
+test('two-step sign-in card in My settings (not published)', async () => {
+  const dir = join(OUT, '..', '..', '..', 'e2e', 'artifacts', 'two-step-card');
+  mkdirSync(dir, { recursive: true });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const width of [1200, 360]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.goto('/settings');
+      const card = page.locator('section', {
+        has: page.getByRole('heading', { level: 2, name: 'Two-step sign-in' }),
+      });
+      await expect(card.getByText(/^On, with this authenticator since /)).toBeVisible();
+      await card.screenshot({ path: join(dir, `${scheme}-${width}.png`) });
+    }
+  }
+  await page.setViewportSize({ width: 1200, height: 760 });
+});

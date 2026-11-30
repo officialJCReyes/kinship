@@ -1,12 +1,13 @@
 # 0043. Two-step sign-in (TOTP) for every SuperAdmin
 
-- Status: **Accepted** (JC, step 55: phase 1 report, answers and conditions in the step 55 prompts; built in 55a and 55b, 2026-11-29)
+- Status: **Accepted** (JC, step 55: phase 1 report, answers and conditions in the step 55 prompts; built in 55a and 55b,
+  2026-11-29, and 55c, the My settings card, 2026-11-30)
 - Date: 2026-11-29
 - Amends: [0003 Accounts, first-run setup and sessions](0003-accounts-and-sessions.md) (sessions get a stage; its
   "authenticator-app (TOTP) login for SuperAdmin accounts" follow-up is done), [0042 Sign-in limits](0042-sign-in-limits.md)
   (the code step's two blocking limiters), the `CLAUDE.md` rule "secrets … never in the database" (one exception, below)
 - Issues: #302 (the 8-argument `kinship_mail_enqueue`, dropped in 0029)
-- Migration: 0029 (`user_totp`, `user_recovery_codes`, `sessions.stage`)
+- Migration: 0029 (`user_totp`, `user_recovery_codes`, `sessions.stage`), 0030 (the My settings functions, 55c)
 
 ## Context
 
@@ -59,7 +60,7 @@ for them, and passkeys, are planned for 1.4).
 - **A replacement never destroys the live secret.** The pending secret is a separate column (`pending_secret`); the live
   one changes only in that confirm. Abandoning a replacement ("Set up a new authenticator" in My settings, step 55c) keeps
   the old authenticator working; the hourly clean-up forgets a pending secret after a day. (Tested at the database level in
-  55b; 55c adds the route, behind the password and a current code.)
+  55b and through the routes in 55c.)
 - The first-run wizard ends on the same `/enrol` page: the setup session starts in `enrol`.
 
 ### Recovery codes
@@ -84,13 +85,48 @@ sign-in are a way out even while the account's code step is blocked. Every new r
 (`rateLimit: requestLimit`).
 
 ### Losing the phone
-- With a recovery code: sign in with it (then, from 55c, set up a new authenticator in My settings).
+- With a recovery code: sign in with it, then set up a new authenticator in My settings (below).
 - Without one: `docker compose exec api kinship reset-totp <email>` deletes the live and pending secrets, the recovery codes
   and every session of the account. The next sign-in enrols. The command says to sign in and enrol at once.
 - **No self-disable in 0.4**, not even by another SuperAdmin: `reset-totp` is the only way to turn it off. A Users-page
   action for a SuperAdmin to reset another's two-step sign-in is a possible later issue (not opened).
 - A password change by any route (an emailed reset, an admin's link, the CLI, the account's own change) keeps two-step
   sign-in and signs the account out everywhere, pending sessions included.
+
+### My settings (step 55c)
+A card **Two-step sign-in** in My settings, shown to SuperAdmins only (two-step sign-in is for SuperAdmins in 0.4; the api
+answers 403 to anyone else). It shows the status (on, and since when **this** authenticator was set up: `confirmed_at`, which a
+replacement moves), the recovery codes left (a plain warning at 3 or fewer, `RECOVERY_CODES_LOW`), and two actions. There is no
+button to turn it off (above).
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/auth/totp/status` | | `{ enabled, since, recoveryCodesLeft, replacementPending }` |
+| `POST /api/auth/totp/recovery-codes` | `{ code }` | `{ recoveryCodes }`, ten new ones, all the old ones gone |
+| `POST /api/auth/totp/replace` | `{ password, code }` | `{ secret, uri }`, kept as the **pending** secret |
+| `POST /api/auth/totp/replace/confirm` | `{ code }` (the new app's) | `{ recoveryCodes, me }`, and a new cookie |
+
+- **Proof.** Each action needs a current code from the app or an unused recovery code; "Set up a new authenticator" also
+  needs the password (a wrong one counts against the Change-password limiters, ADR 0042). The api checks the code (otpauth)
+  or the recovery code (argon2id, one check whether or not the lookup exists), and the database **spends** it in the same
+  statement as the change (migration 0030: `regenerate_recovery_codes`, `begin_replacement`), with the same used-step guard
+  as the code step. So a code works once across sign-in and My settings alike.
+- **Limits.** Every code typed here counts against `totpPair` and `totpAccount`, the code step's limiters, so My settings is
+  no way around them, and an account blocked at the code step cannot make new codes or a new authenticator either (429 with
+  `Retry-After`) until the block ends or `reset-totp`. Each route also has the plain request cap and needs a full session (a
+  half-signed-in one gets 401; the route walk covers them).
+- **Confirming a replacement** uses 0029's `confirm_enrolment` unchanged: the new secret becomes the live one, **the recovery
+  codes are replaced by ten new ones** (shown once; the old ones stop working, as they belonged to the old setup), the
+  account's `enrol` sessions end, and this browser's session is replaced by a new one (a new cookie). The account's other
+  full sessions stay signed in; changing the password is the way to sign out everywhere.
+- **Never cached:** the two-step routes' scope answers `Cache-Control: no-store`. `password` joined the redacted query
+  parameters in `log-redact.ts` (bodies are never logged); a test greps a debug log after a whole regenerate and replace.
+- The web shows the codes with the same component as `/enrol` (Copy, Download `.txt`), and the new key with the same QR
+  code, key and "Open in authenticator app". Results are in a `role="status"` line and errors in `role="alert"`, both kept
+  in the layout when empty, and each panel replaces the buttons in place, so nothing above moves when the codes appear.
+- Known limit: 0029's `begin_enrolment` still accepts a SuperAdmin's full session (as written for 55c before 0030); no
+  route calls it that way (`POST /api/auth/totp/enrol` needs an `enrol` session), and the database cannot check a code or a
+  password anyway, so the gate is the api's.
 
 ### The window before enrolment
 Until a SuperAdmin enrols, **the password alone reaches the enrolment page**, and whoever finishes it first owns the
@@ -133,6 +169,11 @@ pass the secret to the code helper on standard input only, with `set -x` tracing
 ## Consequences
 - Every SuperAdmin needs an authenticator app. The e2e run and the shell scripts enrol through the real API each run (no
   test-only secret, no test-only route).
-- 0029 is expand-only for data: two tables, one column with a default, functions replaced (one form each). The CLI
-  `reset-totp` runs as the owner role, like `set-password`.
+- 0029 is expand-only for data: two tables, one column with a default, functions replaced (one form each); 0030 adds
+  functions only. The CLI `reset-totp` runs as the owner role, like `set-password`.
 - A database dump made by hand must be protected like the `.env`.
+
+## Follow-ups
+- Done in 55c: the My settings card (status, new recovery codes, a new authenticator), migration 0030.
+- Release PR (0.4.0): the site's Features line for two-step sign-in (`site/`, by hand before tagging).
+- A possible later issue, not opened: a Users-page action for a SuperAdmin to reset another's two-step sign-in.

@@ -4,26 +4,39 @@
 // GET /api/auth/me): the code step, and setting up an authenticator. Each success ends the half-signed-in session and starts a
 // full one with a NEW token, so a cookie planted before the code is worth nothing after it.
 import { normalizeRecoveryCode } from '@kinship/shared';
-import type { TotpCodeRequest, TotpEnrolConfirmed, TotpEnrolStart, TotpSignedIn } from '@kinship/shared';
+import type {
+  TotpCodeRequest,
+  TotpEnrolConfirmed,
+  TotpEnrolStart,
+  TotpRecoveryCodes,
+  TotpReplaceRequest,
+  TotpSignedIn,
+  TotpStatus,
+} from '@kinship/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { GuardSet } from '../auth/limiter.js';
-import { getDummyHash, verifyPassword } from '../auth/passwords.js';
+import { findLogin } from '../auth/store.js';
+import { getDummyHash, MAX_PASSWORD_LENGTH, verifyPassword } from '../auth/passwords.js';
 import { generateSessionToken, hashToken } from '../auth/tokens.js';
 import {
   acceptTotpStep,
   beginEnrolment,
+  beginReplacement,
+  checkSignedInFactor,
   checkTotpCode,
   confirmEnrolment,
   newRecoveryCodes,
   newTotpSecret,
   pendingEnrolment,
   recoveryCodeHash,
+  regenerateRecoveryCodes,
   totpForSession,
+  totpStatus,
   totpUri,
   useRecoveryCode,
 } from '../auth/totp.js';
-import { readMe, setSessionCookie } from './auth.js';
-import { retrySeconds, sleep } from './shared.js';
+import { readMe, requireUser, setSessionCookie } from './auth.js';
+import { passwordGuards, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
 
 const codeBody = {
@@ -35,7 +48,7 @@ const codeBody = {
 };
 
 export function registerTotpRoutes(app: FastifyInstance, deps: RouteDeps & { now: () => number }): void {
-  const { db, limiters, failureDelayMs, requestLimit, sessions, now } = deps;
+  const { db, limiters, failureDelayMs, pause, requestLimit, sessions, now } = deps;
 
   app.addHook('onSend', async (_request, reply) => {
     void reply.header('Cache-Control', 'no-store');
@@ -182,6 +195,166 @@ export function registerTotpRoutes(app: FastifyInstance, deps: RouteDeps & { now
       if (!expiresAt) return reply.code(400).send({ error: 'enrolment_not_started' });
       setSessionCookie(request, reply, fresh.token, expiresAt);
       const me = await readMe(db, pending.userId);
+      if (!me) return reply.code(401).send({ error: 'unauthenticated' });
+      return { recoveryCodes: codes.shown, me };
+    },
+  );
+
+  // --- My settings (step 55c): a signed-in SuperAdmin -------------------------------------------------------------------
+  // Each route needs a full session (a pending one gets 401 like everywhere else) of a SuperAdmin with a live authenticator
+  // (anyone else: 403). Every code typed here counts against the same two limiters as the code step (5 wrong per address and
+  // account in 15 minutes, 10 per account an hour), so My settings is no way around them, and a blocked account cannot make new
+  // recovery codes or a new authenticator until the block ends (or `kinship reset-totp`).
+
+  /** The two code-step limiters, for the signed-in account at this address. */
+  const codeGuards = (request: FastifyRequest, userId: string) =>
+    new GuardSet([
+      { limiter: limiters.totpPair, key: `${request.ip}\n${userId}` },
+      { limiter: limiters.totpAccount, key: userId },
+    ]);
+
+  /** The signed-in SuperAdmin's session, or the answer already sent. */
+  const signedInSuperAdmin = async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = request.user;
+    const tokenHash = request.sessionTokenHash;
+    if (!user || !tokenHash) {
+      await reply.code(401).send({ error: 'unauthenticated' });
+      return null;
+    }
+    if (user.role !== 'superadmin' || !(await totpStatus(db, tokenHash))) {
+      await reply.code(403).send({ error: 'forbidden' });
+      return null;
+    }
+    return { user, tokenHash };
+  };
+
+  const verifyRecovery = async (hash: string | undefined, plain: string) =>
+    verifyPassword(hash ?? (await getDummyHash()), plain).then((ok) => ok && hash !== undefined);
+
+  app.get(
+    '/api/auth/totp/status',
+    { config: { rateLimit: requestLimit }, onRequest: requireUser },
+    async (request, reply): Promise<TotpStatus | undefined> => {
+      const tokenHash = request.sessionTokenHash;
+      if (!request.user || !tokenHash) return reply.code(401).send({ error: 'unauthenticated' });
+      const status = request.user.role === 'superadmin' ? await totpStatus(db, tokenHash) : undefined;
+      if (!status) return reply.code(403).send({ error: 'forbidden' });
+      return {
+        enabled: true,
+        since: status.since.toISOString(),
+        recoveryCodesLeft: status.codesLeft,
+        replacementPending: status.replacementPending,
+      };
+    },
+  );
+
+  // Ten new recovery codes in place of all the old ones, shown once. Proof: a current code or an unused recovery code (which
+  // is spent with the change, like the old ones).
+  app.post(
+    '/api/auth/totp/recovery-codes',
+    { config: { rateLimit: requestLimit }, onRequest: requireUser, schema: { body: codeBody } },
+    async (request, reply): Promise<TotpRecoveryCodes | undefined> => {
+      const who = await signedInSuperAdmin(request, reply);
+      if (!who) return;
+      const guards = codeGuards(request, who.user.id);
+      const verdict = guards.check();
+      if (verdict.action === 'block') return tooMany(reply, verdict.retryAfterMs);
+
+      const typed = (request.body as TotpCodeRequest).code;
+      const factor = await checkSignedInFactor(db, who.tokenHash, typed, now(), verifyRecovery);
+      if (!factor) return wrongCode(guards, reply);
+      const codes = await newRecoveryCodes();
+      if (!(await regenerateRecoveryCodes(db, { tokenHash: who.tokenHash, factor, codes: codes.stored }))) {
+        return wrongCode(guards, reply);
+      }
+      guards.reset(limiters.totpPair);
+      return { recoveryCodes: codes.shown };
+    },
+  );
+
+  // "Set up a new authenticator": the password and a current code (or a recovery code). The answer is a new secret, kept as the
+  // PENDING one: the old authenticator keeps working until the new app's first code is confirmed below, so giving up half-way
+  // changes nothing. A wrong password counts against the password limiters (as Change password), a wrong code against the
+  // code-step limiters.
+  app.post(
+    '/api/auth/totp/replace',
+    {
+      config: { rateLimit: requestLimit },
+      onRequest: requireUser,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['password', 'code'],
+          additionalProperties: false,
+          properties: {
+            password: { type: 'string', maxLength: MAX_PASSWORD_LENGTH },
+            code: { type: 'string', maxLength: 64 },
+          },
+        },
+      },
+    },
+    async (request, reply): Promise<TotpEnrolStart | undefined> => {
+      const who = await signedInSuperAdmin(request, reply);
+      if (!who) return;
+      const body = request.body as TotpReplaceRequest;
+      const passwords = passwordGuards(limiters, request, who.user.id);
+      const codes = codeGuards(request, who.user.id);
+      const passwordVerdict = passwords.check();
+      if (passwordVerdict.action === 'block') return tooMany(reply, passwordVerdict.retryAfterMs);
+      const codeVerdict = codes.check();
+      if (codeVerdict.action === 'block') return tooMany(reply, codeVerdict.retryAfterMs);
+      if (passwordVerdict.action === 'delay') await pause(passwordVerdict.ms);
+
+      const login = await findLogin(db, who.user.email);
+      if (!login || login.userId !== who.user.id || !(await verifyPassword(login.passwordHash, body.password))) {
+        passwords.recordFailure();
+        await sleep(failureDelayMs);
+        return reply.code(400).send({ error: 'invalid_current_password' });
+      }
+      passwords.reset(limiters.passwordSession);
+
+      const factor = await checkSignedInFactor(db, who.tokenHash, body.code, now(), verifyRecovery);
+      if (!factor) return wrongCode(codes, reply);
+      const secret = newTotpSecret();
+      if (!(await beginReplacement(db, { tokenHash: who.tokenHash, factor, secret }))) return wrongCode(codes, reply);
+      codes.reset(limiters.totpPair);
+      return { secret, uri: totpUri(secret, who.user.email) };
+    },
+  );
+
+  // The new app's first code. Correct: in one statement the new secret replaces the old one, the recovery codes are replaced
+  // by ten new ones (as at enrolment; the old ones stop working), and this browser gets a new cookie. Wrong: counts against the
+  // code-step limiters; the old authenticator still works.
+  app.post(
+    '/api/auth/totp/replace/confirm',
+    { config: { rateLimit: requestLimit }, onRequest: requireUser, schema: { body: codeBody } },
+    async (request, reply): Promise<TotpEnrolConfirmed | undefined> => {
+      const who = await signedInSuperAdmin(request, reply);
+      if (!who) return;
+      const guards = codeGuards(request, who.user.id);
+      const verdict = guards.check();
+      if (verdict.action === 'block') return tooMany(reply, verdict.retryAfterMs);
+
+      const replacement = await pendingEnrolment(db, who.tokenHash);
+      if (!replacement) return reply.code(400).send({ error: 'enrolment_not_started' });
+      const step = checkTotpCode(replacement.secret, (request.body as TotpCodeRequest).code.trim(), now(), null);
+      if (step === null) return wrongCode(guards, reply);
+
+      const codes = await newRecoveryCodes();
+      const fresh = newToken();
+      const expiresAt = await confirmEnrolment(db, {
+        tokenHash: who.tokenHash,
+        pendingSecret: replacement.secret,
+        step,
+        codes: codes.stored,
+        newTokenHash: fresh.tokenHash,
+        idleSeconds: sessions.idleSeconds,
+        maxSeconds: sessions.maxSeconds,
+      });
+      if (!expiresAt) return reply.code(400).send({ error: 'enrolment_not_started' });
+      guards.reset(limiters.totpPair);
+      setSessionCookie(request, reply, fresh.token, expiresAt);
+      const me = await readMe(db, who.user.id);
       if (!me) return reply.code(401).send({ error: 'unauthenticated' });
       return { recoveryCodes: codes.shown, me };
     },

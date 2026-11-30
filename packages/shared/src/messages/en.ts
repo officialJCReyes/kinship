@@ -926,6 +926,50 @@ export const en = {
   'linkPage.resetBody':
     'This link is for {name}’s account. When you save, you are signed out of every other device and signed in here.',
   'linkPage.resetUntil': 'It works once, until {time}.',
+  // My settings → Two-step sign-in (step 55c), SuperAdmins only.
+  'settings.twoStep.title': 'Two-step sign-in',
+  'settings.twoStep.help':
+    'You sign in with your password and a 6-digit code from the authenticator app on your phone. It is always on for SuperAdmins.',
+  'settings.twoStep.state': 'Status',
+  'settings.twoStep.onSince': 'On, with this authenticator since {date}',
+  'settings.twoStep.codesLeft': 'Recovery codes',
+  'settings.twoStep.codesCount': '{count} of {total} left',
+  'settings.twoStep.codesLow': 'Only {count} recovery code(s) left. Make new ones before you run out.',
+  'settings.twoStep.codesNone': 'No recovery codes left. Make new ones now, while you still have your phone.',
+  'settings.twoStep.pendingNote':
+    'A new authenticator was started but not finished. Your current one still works; start again to switch.',
+  'settings.twoStep.statusFailed': 'Could not load two-step sign-in.',
+  'settings.twoStep.regenerate': 'Make new recovery codes',
+  'settings.twoStep.regenerateIntro':
+    'Enter the code from your authenticator app, or one of your recovery codes. All ten codes are replaced: the old ones stop working.',
+  'settings.twoStep.regenerateSubmit': 'Make new codes',
+  'settings.twoStep.replace': 'Set up a new authenticator',
+  'settings.twoStep.replaceIntro':
+    'For a new phone or another app. Enter your password and the code from your current app (or a recovery code). Your current authenticator keeps working until the new one is confirmed.',
+  'settings.twoStep.password': 'Password',
+  'settings.twoStep.proof': 'Code from the app, or a recovery code',
+  'settings.twoStep.continue': 'Continue',
+  'settings.twoStep.working': 'Checking…',
+  'settings.twoStep.cancel': 'Cancel',
+  'settings.twoStep.stillWorks': 'Your current authenticator keeps working until you enter a code from the new one.',
+  'settings.twoStep.scan': '1. Scan this code with the new app.',
+  'settings.twoStep.enterNew': '2. Enter the 6-digit code the new app shows.',
+  'settings.twoStep.newCode': 'Code from the new app',
+  'settings.twoStep.switch': 'Switch to the new authenticator',
+  'settings.twoStep.keepCurrent': 'Keep the current one',
+  'settings.twoStep.newCodesTitle': 'Your new recovery codes',
+  'settings.twoStep.newCodesIntro':
+    'They are shown only now. Copy or download them and keep them somewhere safe, apart from your phone. Each works once.',
+  'settings.twoStep.done': 'Done',
+  'settings.twoStep.invalidProof':
+    'That code didn’t work. Use the current code from your app, or a recovery code you have not used.',
+  'settings.twoStep.expired': 'This setup has expired. Cancel and start again.',
+  'settings.twoStep.result.regenerated': 'Ten new recovery codes made. The old ones no longer work.',
+  'settings.twoStep.result.replaced':
+    'Two-step sign-in now uses the new authenticator. Your recovery codes were replaced too: the old ones no longer work.',
+  'settings.twoStep.result.cancelled': 'Nothing changed. Your current authenticator still works.',
+  'settings.twoStep.resetHint':
+    'Lost your phone and your recovery codes? The server owner can reset two-step sign-in with kinship reset-totp. It cannot be turned off here.',
   'settings.password.title': 'Change password',
   'settings.password.current': 'Current password',
   'settings.password.new': 'New password',
