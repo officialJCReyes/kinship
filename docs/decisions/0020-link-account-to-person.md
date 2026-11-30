@@ -59,4 +59,6 @@ The data digest in `scripts/upgrade-test.sh` already includes `users.person_id` 
 ## Consequences
 - An admin can repair an alpha or release-candidate install from the screen.
 - Linking a Member to someone high in the tree gives them add-child rights on that whole line; that is why the dialog says it first.
-- Linking an SSO identity to an account (0.4) will reuse `link_account_person`.
+- Linking an SSO identity to an account (0.4) will reuse `link_account_person`. *Note (step 56): it does not; that function
+  links an account to a person, not to a provider identity. SSO identities are linked by invitation or verified email and
+  can only be unlinked by an admin; see [0044](0044-single-sign-on.md).*

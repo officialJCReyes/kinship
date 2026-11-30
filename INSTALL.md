@@ -233,7 +233,7 @@ Sign in as a SuperAdmin or Family Admin, open the account menu (your name, top r
 
 ## Lost your password
 
-**Forgot password?** The sign-in page has a **Forgot password?** link when email is set up and signing in is not by single sign-on only (single sign-on comes later in 0.4; until then only email counts). It asks for the email address and always answers the same thing, "If that address has an account, a reset link is on its way", whether or not the address has an account, so it tells nobody who has one. An enabled account with a password gets a link that works once for **1 hour**; asking again cancels the earlier link, and so does an admin's set-password link (only one reset or set-password link per account is open at a time). Requests are limited quietly (3 an hour per address, 10 every 15 minutes per network address, 100 an hour for the whole server); past a limit the page answers the same but nothing is sent. Without email the sign-in page says "Forgot your password? Ask an admin for a set-password link." as before.
+**Forgot password?** The sign-in page has a **Forgot password?** link when email is set up and single sign-on is off (while it is on, the provider handles passwords; see "Single sign-on" below). It asks for the email address and always answers the same thing, "If that address has an account, a reset link is on its way", whether or not the address has an account, so it tells nobody who has one. An enabled account with a password gets a link that works once for **1 hour**; asking again cancels the earlier link, and so does an admin's set-password link (only one reset or set-password link per account is open at a time). Requests are limited quietly (3 an hour per address, 10 every 15 minutes per network address, 100 an hour for the whole server); past a limit the page answers the same but nothing is sent. Without email the sign-in page says "Forgot your password? Ask an admin for a set-password link." as before.
 
 Someone can spend an address's 3 requests an hour, or cancel an admin's open set-password link, by asking for resets for that address. Nothing else happens to the account; the admin makes another link.
 
@@ -269,6 +269,63 @@ docker compose exec api kinship reset-totp you@example.com
 ```
 
 The secret each authenticator app uses is stored in the database (not in `.env`): KinShip's own backups are encrypted with your backup passphrase, but a database dump you make by hand holds it in the clear, so protect such a dump like your `.env`. A restore brings the authenticators back; a backup from before 0.4.0 brings its SuperAdmins back without one, and they set it up again.
+
+## Single sign-on (OpenID Connect)
+
+KinShip can let people sign in with an OpenID Connect provider instead of a KinShip password: any standards-compliant provider is expected to work, and it is tested with Authentik. It is off unless you switch it on.
+
+**While single sign-on is on, signing in with a KinShip password is switched off for everyone, SuperAdmins included.** The sign-in page shows only **Sign in with \<provider\>**; invitations are accepted only through the provider; set-password links, **Forgot password?** emails and an admin's **Set-password link** are refused. When the api starts with single sign-on on, everyone signed in with a password is signed out (and with it off, everyone signed in through the provider). An SSO session lasts at most 24 hours. Signing out of KinShip does not sign you out of the provider.
+
+**Before you switch it on**, make sure every person who should keep using KinShip has an account at the provider with the **same email** as their KinShip account, and that the provider **verifies emails**. The first sign-in through the provider links to the KinShip account with the same email (case ignored) when the provider says the email is verified, the account is not disabled and it has no identity from this provider yet. An account that matches nobody at the provider cannot sign in while single sign-on is on.
+
+> **Warning: an email match trusts the provider.** Anyone who can create an account with a given email at your provider can sign in as the KinShip account with that email. Use a provider that verifies email addresses, and do not let people pick an unverified email there.
+
+**Set it up:**
+
+1. At the provider, create an OpenID Connect application (a confidential client, Authorization Code flow; KinShip always uses PKCE). Register this **redirect URI**, with your `PUBLIC_URL`:
+   ```
+   https://tree.example.com/api/auth/oidc/callback
+   ```
+   `PUBLIC_URL` must be the address people use: the redirect URI is made from it, never from the request.
+2. In `.env` (see the "Single sign-on" lines in `.env.example`):
+   ```
+   OIDC_ENABLED=true
+   OIDC_ISSUER_URL=https://auth.example.com/application/o/kinship/
+   OIDC_CLIENT_ID=kinship
+   OIDC_CLIENT_SECRET=...
+   OIDC_PROVIDER_NAME=Authentik
+   ```
+   `OIDC_ISSUER_URL` is the provider's issuer exactly as its discovery document (`/.well-known/openid-configuration`) names it, a trailing slash included, and must start with `https://`. The secret can be a Docker secret instead (`OIDC_CLIENT_SECRET_FILE`, as for the email settings). `OIDC_SCOPES` (default `openid profile email groups`) and `OIDC_GROUPS_CLAIM` (default `groups`) are optional.
+3. Restart: `docker compose up -d`. The api's log says `single sign-on is on` and repeats the redirect URI. With `OIDC_ENABLED=true` and the issuer, client ID or secret missing, the api does not start, and its log says what is missing. A provider that cannot be reached does not stop KinShip; the sign-in page then says the provider cannot be reached.
+
+**Invitations** still work: the invited person opens the link and chooses **Continue with \<provider\>**. The account gets the email the invitation was sent to (the link is the proof), the invited role and the person, whatever email the provider has.
+
+**The first-run setup** still makes the first SuperAdmin with a password, even with these settings in `.env`. It then asks you to sign in with the provider using the same email. Keep that password: it is your way back in (below).
+
+**A private network or your own certificate authority.** The api reaches the provider directly, or through `HTTPS_PROXY` when that is set. If the provider's certificate is signed by your own certificate authority, give the api that CA's certificate: put it next to `compose.yml`, mount it with a `compose.override.yml`, and name it in `.env`:
+
+```yaml
+# compose.override.yml
+services:
+  api:
+    volumes:
+      - ./ca.pem:/run/secrets/ca.pem:ro
+```
+
+```
+NODE_EXTRA_CA_CERTS=/run/secrets/ca.pem
+```
+
+### The break glass: when the provider is down or misconfigured
+
+Switching single sign-on off is the only way to sign in with a password again, and it works when nobody can sign in:
+
+1. In `.env`, set `OIDC_ENABLED=false` (leave the other `OIDC_` lines: switching back on is one edit).
+2. `docker compose up -d`. Everyone signed in through the provider is signed out.
+3. Sign in with your KinShip email and password; a SuperAdmin then enters the code from the authenticator app.
+4. Fix the provider, set `OIDC_ENABLED=true` again and restart.
+
+An account made through the provider has no KinShip password: before you need the break glass, the SuperAdmins should have one (the first SuperAdmin has the one from setup). From the server, `docker compose exec -it api kinship set-password <email>` sets one for any account.
 
 ## Updating
 

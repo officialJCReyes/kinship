@@ -126,7 +126,10 @@ button to turn it off (above).
   in the layout when empty, and each panel replaces the buttons in place, so nothing above moves when the codes appear.
 - Known limit: 0029's `begin_enrolment` still accepts a SuperAdmin's full session (as written for 55c before 0030); no
   route calls it that way (`POST /api/auth/totp/enrol` needs an `enrol` session), and the database cannot check a code or a
-  password anyway, so the gate is the api's.
+  password anyway, so the gate is the api's. **Closed in 0031: see [0044](0044-single-sign-on.md)** (`begin_enrolment` now
+  accepts only an `enrol` session).
+- See [0044](0044-single-sign-on.md) for single sign-on: an SSO sign-in is never asked for a code (its session is full at
+  once), and the session trigger moves password sessions only.
 
 ### The window before enrolment
 Until a SuperAdmin enrols, **the password alone reaches the enrolment page**, and whoever finishes it first owns the
