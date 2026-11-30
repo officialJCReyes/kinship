@@ -8,9 +8,9 @@ import type { FastifyRequest } from 'fastify';
 /**
  * Query parameters whose values are secrets. Compared without regard to case. The two-step routes (step 55) take the code and
  * return the secret in BODIES, which are never logged; `code`, `secret` and `recoveryCodes` are here in case one is ever sent
- * in a URL.
+ * in a URL. Step 55c's My settings routes add `password` (with a code, to set up a new authenticator), in a body too.
  */
-export const SECRET_QUERY_PARAMS = ['ticket', 'token', 'code', 'secret', 'recoverycodes'] as const;
+export const SECRET_QUERY_PARAMS = ['ticket', 'token', 'code', 'secret', 'recoverycodes', 'password'] as const;
 
 export const REDACTED = '[redacted]';
 

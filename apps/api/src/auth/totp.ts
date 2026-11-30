@@ -8,7 +8,13 @@
 //   - ten recovery codes of 16 characters, argon2id-hashed, each found by its first 4 characters.
 // Everything that reads or writes the tables goes through the SECURITY DEFINER functions of migration 0029.
 import { randomInt } from 'node:crypto';
-import { formatRecoveryCode, RECOVERY_CODE_ALPHABET, RECOVERY_CODE_COUNT, RECOVERY_CODE_LENGTH } from '@kinship/shared';
+import {
+  formatRecoveryCode,
+  normalizeRecoveryCode,
+  RECOVERY_CODE_ALPHABET,
+  RECOVERY_CODE_COUNT,
+  RECOVERY_CODE_LENGTH,
+} from '@kinship/shared';
 import type { SessionStage } from '@kinship/shared';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
@@ -181,3 +187,72 @@ export async function confirmEnrolment(
 }
 
 export type PendingStage = Exclude<SessionStage, 'full'>;
+
+// --- My settings (migration 0030): a signed-in SuperAdmin, with a current code or a recovery code as proof ---------------
+
+/** The card in My settings, or undefined when the session is not a SuperAdmin's with a live authenticator. */
+export async function totpStatus(
+  db: Kysely<Database>,
+  tokenHash: string,
+): Promise<{ since: Date; codesLeft: number; replacementPending: boolean } | undefined> {
+  const result = await sql<{ confirmed_at: Date; codes_left: number; replacement_pending: boolean }>`
+    select confirmed_at, codes_left, replacement_pending from kinship_auth.totp_status(${tokenHash})`.execute(db);
+  const row = result.rows[0];
+  return row
+    ? { since: row.confirmed_at, codesLeft: row.codes_left, replacementPending: row.replacement_pending }
+    : undefined;
+}
+
+/** A proof checked by the api, to be spent by the database with the change: a step, or a recovery code's lookup. */
+export type SecondFactor = { step: number; lookup: null } | { step: null; lookup: string };
+
+/**
+ * Checks a code typed by a signed-in SuperAdmin: 6 digits against the live secret (a step after the last one used), or a
+ * recovery code (one argon2 check whether or not its lookup exists, as at the code step). Null: wrong, or not allowed.
+ * Nothing is spent here; the database does that with the change, once.
+ */
+export async function checkSignedInFactor(
+  db: Kysely<Database>,
+  tokenHash: string,
+  typed: string,
+  nowMs: number,
+  verify: (hash: string | undefined, plain: string) => Promise<boolean>,
+): Promise<SecondFactor | null> {
+  const code = typed.trim();
+  if (/^\d{6}$/.test(code)) {
+    const result = await sql<{ secret: string; last_step: string | null }>`
+      select secret, last_step from kinship_auth.totp_signed_in(${tokenHash})`.execute(db);
+    const row = result.rows[0];
+    if (!row) return null;
+    const step = checkTotpCode(row.secret, code, nowMs, row.last_step === null ? null : Number(row.last_step));
+    return step === null ? null : { step, lookup: null };
+  }
+  const recovery = normalizeRecoveryCode(code);
+  if (recovery === null) return null;
+  const lookup = recovery.slice(0, 4);
+  const result = await sql<{ code_hash: string }>`
+    select code_hash from kinship_auth.recovery_code_signed_in(${tokenHash}, ${lookup})`.execute(db);
+  return (await verify(result.rows[0]?.code_hash, recovery)) ? { step: null, lookup } : null;
+}
+
+/** Spends the proof and replaces all ten recovery codes. False: the proof was used meanwhile. */
+export async function regenerateRecoveryCodes(
+  db: Kysely<Database>,
+  input: { tokenHash: string; factor: SecondFactor; codes: { lookup: string; hash: string }[] },
+): Promise<boolean> {
+  const result = await sql<{ ok: boolean }>`
+    select kinship_auth.regenerate_recovery_codes(${input.tokenHash}, ${input.factor.step}::bigint,
+      ${input.factor.lookup}, ${JSON.stringify(input.codes)}::jsonb) as ok`.execute(db);
+  return result.rows[0]?.ok === true;
+}
+
+/** Spends the proof and keeps a new pending secret; the live one keeps working. False: the proof was used meanwhile. */
+export async function beginReplacement(
+  db: Kysely<Database>,
+  input: { tokenHash: string; factor: SecondFactor; secret: string },
+): Promise<boolean> {
+  const result = await sql<{ ok: boolean }>`
+    select kinship_auth.begin_replacement(${input.tokenHash}, ${input.factor.step}::bigint, ${input.factor.lookup},
+      ${input.secret}) as ok`.execute(db);
+  return result.rows[0]?.ok === true;
+}
