@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { MIN_PASSWORD_LENGTH, SETUP_STEPS, setupStepOfField } from '@kinship/shared';
-import type { SetupStepId } from '@kinship/shared';
+import type { SetupSignInWithProvider, SetupStepId } from '@kinship/shared';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router';
 import * as api from '../api.js';
 import { ApiError } from '../api.js';
 import { useSetup } from '../auth.js';
+import { CardHeader } from '../components/LogoMark.js';
+import { SsoButton } from '../components/SsoButton.js';
 import { t } from '../i18n.js';
 import { errorMessage } from '../lib/errors.js';
 import { applyColorScheme } from '../lib/theme.js';
@@ -265,6 +267,25 @@ export function SetupPage() {
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+/**
+ * The end of the wizard while single sign-on is on (step 56, ADR 0044): the account and the tree are made, with the password
+ * typed in the wizard (the break glass), but no session starts. The person signs in with the provider using the same email,
+ * and that sign-in links to this account.
+ */
+export function SetupSignInWithProviderPage({ result }: { result: SetupSignInWithProvider }) {
+  const provider = result.providerName;
+  return (
+    <section className="card narrow">
+      <CardHeader>
+        <h1>{t('sso.setupDoneTitle')}</h1>
+      </CardHeader>
+      <p role="status">{t('sso.setupDone', { provider, email: result.email })}</p>
+      <SsoButton providerName={provider} />
+      <p className="muted small">{t('sso.setupBreakGlass', { provider })}</p>
     </section>
   );
 }

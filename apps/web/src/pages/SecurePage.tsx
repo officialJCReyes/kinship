@@ -7,6 +7,7 @@ import { ApiError } from '../api.js';
 import { meKey } from '../auth.js';
 import { CardHeader } from '../components/LogoMark.js';
 import { t } from '../i18n.js';
+import { useSso } from '../lib/auth-options.js';
 import { errorMessage } from '../lib/errors.js';
 import { forgetFragmentToken, takeFragmentToken } from '../lib/fragment-token.js';
 import { InvalidLink } from './LinkPage.js';
@@ -19,6 +20,7 @@ import { InvalidLink } from './LinkPage.js';
  */
 export function SecurePage() {
   const [token] = useState(() => takeFragmentToken());
+  const sso = useSso();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
@@ -60,7 +62,13 @@ export function SecurePage() {
         <p role="status" className="secure-done">
           {t('secure.done')}
         </p>
-        <p className="secure-next">{done.emailed ? t('secure.emailed') : t('secure.notEmailed')}</p>
+        <p className="secure-next">
+          {sso.providerName !== null
+            ? t('sso.secureNext', { provider: sso.providerName })
+            : done.emailed
+              ? t('secure.emailed')
+              : t('secure.notEmailed')}
+        </p>
         <p className="muted">{t('secure.adminHelp')}</p>
         <p>
           <Link to="/login">{t('linkPage.toSignIn')}</Link>

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { isSignInNext } from '@kinship/shared';
-import type { MeResponse, SessionStage, SetupRequest, SignInResult } from '@kinship/shared';
+import { isSetupSignInWithProvider, isSignInNext } from '@kinship/shared';
+import type {
+  MeResponse,
+  SessionStage,
+  SetupRequest,
+  SetupResult,
+  SetupSignInWithProvider,
+  SignInResult,
+} from '@kinship/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import * as api from './api.js';
@@ -37,6 +44,20 @@ export function useSession(enabled: boolean) {
 export function usePendingStage(): PendingStage | null {
   const query = useQuery<PendingStage | null>({
     queryKey: pendingKey,
+    queryFn: () => null,
+    enabled: false,
+    initialData: null,
+    staleTime: Infinity,
+  });
+  return query.data ?? null;
+}
+
+/** The wizard finished while single sign-on is on (step 56): no session, sign in with the provider. Kept for this page view. */
+export const setupSsoKey = ['setup', 'sso'] as const;
+
+export function useSetupSignInWithProvider(): SetupSignInWithProvider | null {
+  const query = useQuery<SetupSignInWithProvider | null>({
+    queryKey: setupSsoKey,
     queryFn: () => null,
     enabled: false,
     initialData: null,
@@ -87,9 +108,14 @@ export function useSetup() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: SetupRequest) => api.setup(request),
-    onSuccess: (me: SignInResult) => {
+    onSuccess: (result: SetupResult) => {
       client.setQueryData(setupStatusKey, { needsSetup: false });
-      recordSignIn(client, me);
+      // Single sign-on is on (step 56): no session; the wizard says to sign in with the provider.
+      if (isSetupSignInWithProvider(result)) {
+        client.setQueryData(setupSsoKey, result);
+        return;
+      }
+      recordSignIn(client, result);
     },
   });
 }

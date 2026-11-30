@@ -3416,3 +3416,8 @@ fieldset.link-children label {
   margin: 8px 0 4px;
   min-height: 36px;
 }
+
+/* Single sign-on (step 56): the provider button is a full-width target of at least 36 px. */
+.sso-actions .button {
+  min-height: 36px;
+}

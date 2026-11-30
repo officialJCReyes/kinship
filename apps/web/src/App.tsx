@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useLayoutEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
-import { usePendingStage, useSession, useSetupStatus } from './auth.js';
+import { usePendingStage, useSession, useSetupSignInWithProvider, useSetupStatus } from './auth.js';
 import { AccountMenu } from './components/AccountMenu.js';
 import { Logo } from './components/Logo.js';
 import { WhatsNewHost } from './components/WhatsNew.js';
@@ -33,7 +33,7 @@ import { PeoplePage } from './pages/PeoplePage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { MediaPage } from './pages/MediaPage.js';
-import { SetupPage } from './pages/SetupPage.js';
+import { SetupPage, SetupSignInWithProviderPage } from './pages/SetupPage.js';
 import { TreeIndexPage, TreePage } from './tree/TreePage.js';
 import { entryAddress } from './tree/treeView.js';
 
@@ -84,11 +84,14 @@ function LoginRoute() {
 /** /setup: only while the install has no accounts. Afterwards it goes to /login. */
 function SetupRoute() {
   const setup = useSetupStatus();
-  const session = useSession(setup.data?.needsSetup === false);
+  const ssoDone = useSetupSignInWithProvider();
+  const session = useSession(setup.data?.needsSetup === false && ssoDone === null);
   const pending = usePendingStage();
   if (setup.isPending) return <Loading />;
   if (setup.isError) return <p role="alert">{t('common.cannotReachApi')}</p>;
   if (setup.data.needsSetup) return <SetupPage />;
+  // Just finished setup while single sign-on is on (step 56): no session; sign in with the provider.
+  if (ssoDone) return <SetupSignInWithProviderPage result={ssoDone} />;
   // Just finished setup (signed in) or setup was already done earlier.
   if (session.isPending) return <Loading />;
   // The first account is a SuperAdmin: the wizard ends on the enrolment page (step 55), which then opens the tree.

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { SOURCE_URL } from '@kinship/shared';
+import { isSsoError, SOURCE_URL } from '@kinship/shared';
+import type { MessageKey } from '@kinship/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { ApiError, fetchVersion } from '../api.js';
 import { pendingKey, useCodeSignIn, useLogin, usePendingStage } from '../auth.js';
 import { useNotices } from '../notices.js';
 import { CardHeader } from '../components/LogoMark.js';
 import { Field } from '../components/Field.js';
 import { t } from '../i18n.js';
-import { useResetByEmail } from '../lib/auth-options.js';
+import { useResetByEmail, useSso } from '../lib/auth-options.js';
+import { SsoButton } from '../components/SsoButton.js';
+import { Loading } from '../components/States.js';
 
 function loginErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -131,7 +134,56 @@ export function LoginPage() {
       />
     );
   }
+  return <SignInStep expired={expired} />;
+}
+
+/** Single sign-on decides the page: the provider's button while it is on, the password form otherwise (step 56). */
+function SignInStep({ expired }: { expired: boolean }) {
+  const sso = useSso();
+  if (!sso.known) {
+    return (
+      <section className="card narrow">
+        <CardHeader />
+        <Loading />
+      </section>
+    );
+  }
+  if (sso.providerName !== null) return <SsoStep providerName={sso.providerName} />;
   return <PasswordStep expired={expired} />;
+}
+
+/**
+ * Sign-in while single sign-on is on (step 56, ADR 0044): only "Sign in with <provider>", and a line saying a KinShip password
+ * cannot be used. A sign-in that came back without working lands here with ?sso_error=<code>, said in words.
+ */
+function SsoStep({ providerName }: { providerName: string }) {
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const failed = params.get('sso_error');
+  const from = (location.state as { from?: unknown } | null)?.from;
+  const version = useQuery({ queryKey: ['api', 'version'], queryFn: ({ signal }) => fetchVersion(signal) });
+  return (
+    <section className="card narrow">
+      <CardHeader>
+        <h1>{t('login.title')}</h1>
+      </CardHeader>
+      {isSsoError(failed) ? (
+        <div className="alert" role="alert">
+          {t(`sso.error.${failed}` as MessageKey, { provider: providerName })}
+        </div>
+      ) : null}
+      <SsoButton providerName={providerName} {...(typeof from === 'string' ? { returnTo: from } : {})} />
+      <p className="muted small" role="status">
+        {t('sso.localOff')}
+      </p>
+      <p className="muted small login-footer">
+        {t('login.footer', { version: version.data?.version ?? __WEB_VERSION__ })} ·{' '}
+        <a href={SOURCE_URL} target="_blank" rel="noopener">
+          {t('about.sourceCode')}
+        </a>
+      </p>
+    </section>
+  );
 }
 
 function PasswordStep({ expired }: { expired: boolean }) {

@@ -14,6 +14,8 @@ import { Loading } from '../components/States.js';
 import { t } from '../i18n.js';
 import { errorMessage } from '../lib/errors.js';
 import { forgetFragmentToken, takeFragmentToken } from '../lib/fragment-token.js';
+import { useSso } from '../lib/auth-options.js';
+import { SsoButton } from '../components/SsoButton.js';
 import { formatMomentWithTime } from '../lib/timestamps.js';
 
 /** A failed call: the API's reason when it gave one, and "cannot reach the server" when there was no answer at all. */
@@ -44,6 +46,7 @@ export function InvalidLink() {
 export function LinkPage() {
   // Read once, at once: this also removes the token from the address bar.
   const [token] = useState(() => takeFragmentToken());
+  const sso = useSso();
   const navigate = useNavigate();
   const client = useQueryClient();
   const [password, setPassword] = useState('');
@@ -65,7 +68,7 @@ export function LinkPage() {
   });
 
   if (dead || (lookup.error instanceof ApiError && lookup.error.code === 'invalid_link')) return <InvalidLink />;
-  if (lookup.isPending) {
+  if (lookup.isPending || !sso.known) {
     return (
       <section className="card narrow">
         <CardHeader />
@@ -94,6 +97,12 @@ export function LinkPage() {
   const tooShort = password.length < MIN_PASSWORD_LENGTH;
   const mismatch = password !== again;
   const nameMissing = askName && name.trim() === '';
+
+  // Single sign-on is on (step 56): an invitation is accepted by signing in with the provider (the token goes with the start, in
+  // a body, never a URL), and a set-password link cannot set a password. The api refuses the password form either way.
+  if (sso.providerName !== null) {
+    return <LinkWithProvider link={link} token={token} providerName={sso.providerName} />;
+  }
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -199,6 +208,48 @@ export function LinkPage() {
               : t('linkPage.acceptReset')}
         </button>
       </form>
+    </section>
+  );
+}
+
+/** What an invitation or a set-password link shows while single sign-on is on (step 56, ADR 0044). */
+function LinkWithProvider({ link, token, providerName }: { link: LinkLookup; token: string; providerName: string }) {
+  if (link.kind !== 'invite') {
+    return (
+      <section className="card narrow">
+        <CardHeader>
+          <h1>{t('linkPage.resetTitle')}</h1>
+        </CardHeader>
+        <p role="status">{t('sso.resetHandled', { provider: providerName })}</p>
+        <p>
+          <Link to="/login">{t('linkPage.toSignIn')}</Link>
+        </p>
+      </section>
+    );
+  }
+  return (
+    <section className="card narrow">
+      <CardHeader>
+        <h1>{link.treeName ? t('linkPage.inviteTitle', { tree: link.treeName }) : t('linkPage.inviteTitleNoTree')}</h1>
+      </CardHeader>
+      {link.invitedBy ? <p>{t('linkPage.invitedBy', { name: link.invitedBy })}</p> : null}
+      <p>
+        {t('linkPage.role', { role: t(`role.${link.role}` as MessageKey) })}{' '}
+        {link.person ? t('linkPage.personLinked', { name: link.person.name }) : t('linkPage.personNone')}
+      </p>
+      <p className="muted">{t('linkPage.email', { email: link.email })}</p>
+      {link.note ? (
+        <blockquote className="note">
+          <div className="muted small-text">{t('linkPage.note')}</div>
+          {link.note}
+        </blockquote>
+      ) : null}
+      <p className="muted small">{t('sso.inviteHelp', { provider: providerName })}</p>
+      <SsoButton
+        providerName={providerName}
+        invite={token}
+        label={t('sso.continueInvite', { provider: providerName })}
+      />
     </section>
   );
 }

@@ -3,6 +3,9 @@ import { CSRF_HEADER, CSRF_VALUE } from '@kinship/shared';
 import { enterMaintenance } from './lib/maintenance.js';
 import { reportVersionMismatch } from './lib/version-mismatch.js';
 import type {
+  OidcStartRequest,
+  OidcStartResponse,
+  SetupResult,
   AcceptLinkRequest,
   AuthOptions,
   InvitationEmailed,
@@ -418,11 +421,24 @@ export async function fetchMaintenance(signal?: AbortSignal): Promise<Maintenanc
   }
 }
 
-/** The first account is a SuperAdmin: the answer is { next: 'enrol' } (step 55). */
-export async function setup(request: SetupRequest): Promise<SignInResult> {
+/**
+ * The first account is a SuperAdmin: the answer is { next: 'enrol' } (step 55). While single sign-on is on, no session starts:
+ * the answer is { signIn: 'sso' } and the person signs in with the provider (step 56).
+ */
+export async function setup(request: SetupRequest): Promise<SetupResult> {
   const reply = await send('POST', '/api/setup', request);
   if (reply.status !== 201) fail('/api/setup', reply);
-  return reply.body as SignInResult;
+  return reply.body as SetupResult;
+}
+
+/**
+ * Single sign-on (step 56): the provider's sign-in address for this browser. A POST, so an invitation's token travels in the
+ * body and never in a URL; the api keeps it beside the sign-in's state. The caller sends the browser to `url`.
+ */
+export async function startSso(request: OidcStartRequest): Promise<OidcStartResponse> {
+  const reply = await send('POST', '/api/auth/oidc/start', request);
+  if (reply.status !== 200) fail('/api/auth/oidc/start', reply);
+  return reply.body as OidcStartResponse;
 }
 
 // --- People, relationships and the tree. Every path here is in PEOPLE_ROUTES (a test checks it). ---
@@ -812,7 +828,7 @@ export async function acceptLink(request: AcceptLinkRequest): Promise<SignInResu
   return reply.body as SignInResult;
 }
 
-/** What the sign-in page may offer (only whether "Forgot password?" sends an email). */
+/** What the sign-in page may offer: whether "Forgot password?" sends an email, and single sign-on. */
 export async function fetchAuthOptions(signal?: AbortSignal): Promise<AuthOptions> {
   const reply = await send('GET', '/api/auth/options', undefined, signal);
   if (reply.status !== 200) fail('/api/auth/options', reply);
