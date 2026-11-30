@@ -85,10 +85,13 @@ export async function changeUserPassword(
  * Turns off two-step sign-in for an account (step 55, ADR 0043): its live and pending secrets, its recovery codes and every
  * session are deleted, in one statement. Returns the account's role, or undefined when there is no such account.
  */
-export async function resetTotp(db: UntypedDb, email: string): Promise<{ role: string; hadTotp: boolean } | undefined> {
-  const result = await sql<{ role: string; had_totp: boolean }>`
+export async function resetTotp(
+  db: UntypedDb,
+  email: string,
+): Promise<{ role: string; hadTotp: boolean; hasPassword: boolean } | undefined> {
+  const result = await sql<{ role: string; had_totp: boolean; has_password: boolean }>`
     with target as (
-      select id, role from users where email = lower(${email.trim()}) for update
+      select id, role, password_hash is not null as has_password from users where email = lower(${email.trim()}) for update
     ), had as (
       select exists (select 1 from user_totp t join target on t.user_id = target.id where t.secret is not null) as had_totp
     ), secrets as (
@@ -98,9 +101,9 @@ export async function resetTotp(db: UntypedDb, email: string): Promise<{ role: s
     ), signed_out as (
       delete from sessions where user_id in (select id from target)
     )
-    select target.role, had.had_totp from target, had`.execute(db);
+    select target.role, had.had_totp, target.has_password from target, had`.execute(db);
   const row = result.rows[0];
-  return row ? { role: row.role, hadTotp: row.had_totp } : undefined;
+  return row ? { role: row.role, hadTotp: row.had_totp, hasPassword: row.has_password } : undefined;
 }
 
 async function runResetTotp(rest: string[], deps: CliDeps): Promise<number> {
@@ -110,7 +113,7 @@ async function runResetTotp(rest: string[], deps: CliDeps): Promise<number> {
     return 2;
   }
   const db = deps.openDb();
-  let done: { role: string; hadTotp: boolean } | undefined;
+  let done: Awaited<ReturnType<typeof resetTotp>>;
   try {
     done = await db.transaction().execute((trx) => resetTotp(trx, email));
   } finally {
@@ -126,7 +129,12 @@ async function runResetTotp(rest: string[], deps: CliDeps): Promise<number> {
       ? `Two-step sign-in was reset for ${shown}: its authenticator and recovery codes are gone, and it was signed out everywhere.`
       : `${shown} had no authenticator set up. Anything half set up was removed, and it was signed out everywhere.`,
   );
-  if (done.role === 'superadmin') {
+  if (!done.hasPassword) {
+    // An account made by single sign-on (step 56): no local password, so no local sign-in until one is set.
+    deps.out(
+      `${shown} has no local password (it signs in with single sign-on). To sign it in locally, set one first: kinship set-password ${shown}`,
+    );
+  } else if (done.role === 'superadmin') {
     deps.out(
       'Sign in as that account now and set up a new authenticator at once: until then, its password alone reaches that setup page.',
     );

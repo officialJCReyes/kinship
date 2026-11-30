@@ -1080,3 +1080,85 @@ describe('the restores list in state.json', () => {
     expect(readState(dir).restores[0]?.id).toBe('x24');
   });
 });
+
+describe('single sign-on (0031, ADR 0044)', () => {
+  const ssoRows = async (owner: UntypedDb) =>
+    (
+      await sql<{ identities: number; events: number; no_password: number; with_password: number }>`
+        select (select count(*)::integer from user_identities) as identities,
+               (select count(*)::integer from account_events) as events,
+               (select count(*)::integer from users where password_hash is null) as no_password,
+               (select count(*)::integer from users where password_hash like '$argon2id$%') as with_password`.execute(
+        owner,
+      )
+    ).rows[0];
+
+  for (const schema of [30, 24]) {
+    it(`a backup from before single sign-on (schema ${schema}) restores; every account keeps its password, no identity`, async () => {
+      const older = await tempMigrationsDir(true);
+      cleanups.push(() => older.remove());
+      await removeMigrationsFrom(older.dir, schema + 1);
+      const l = await live({ migrationsDir: older.dir });
+      const made = await createBackup(l.ctx, { kind: 'manual' });
+      expect(made.manifest.schema).toBe(schema);
+      expect(made.manifest.tables['user_identities']).toBeUndefined();
+
+      const newImage: BackupContext = { ...l.ctx, config: { ...l.ctx.config, migrationsDir: realMigrationsDir } };
+      const report = await restoreBackup(newImage, made.path, hooks());
+      expect(report.migrationsApplied).toEqual(migrationsAfter(schema));
+      expect(report.migrationsApplied).toContain('0031_single_sign_on');
+      expect(await ssoRows(l.test.owner)).toEqual({
+        identities: 0,
+        events: 0,
+        no_password: 0,
+        with_password: Object.keys(l.family.account).length,
+      });
+      // Sessions are emptied by a restore, as always.
+      expect((await sql`select 1 from sessions`.execute(l.test.owner)).rows).toEqual([]);
+    }, 150_000);
+  }
+
+  it('identities, events and an account without a password come back on a new install; another issuer relinks by email', async () => {
+    const l = await live();
+    const ines = (
+      await sql<{ id: string }>`insert into users (email, display_name, password_hash, role)
+        values ('ines@hale.example', 'Ines Hale', null, 'member') returning id`.execute(l.test.owner)
+    ).rows[0]!.id;
+    await sql`insert into user_identities (user_id, issuer, subject, group_roles)
+              values (${ines}, 'https://old-provider.test', 'ines-old', '{member}')`.execute(l.test.owner);
+    await sql`insert into account_events (user_id, kind, detail, issuer)
+              values (${ines}, 'identity_linked', 'email', 'https://old-provider.test')`.execute(l.test.owner);
+    const made = await createBackup(l.ctx, { kind: 'manual' });
+    expect(made.manifest.tables['user_identities']?.rows).toBe(1);
+    expect(made.manifest.tables['account_events']?.rows).toBe(1);
+
+    const admin = createDb<AnySchema>(
+      { host: l.test.config.host, port: l.test.config.port, name: 'postgres' },
+      l.test.config.ownerUser,
+      l.test.config.ownerPassword,
+      1,
+    );
+    const fresh = `kinship_sso_${Math.random().toString(16).slice(2, 10)}`;
+    cleanups.push(async () => {
+      await sql`drop database if exists ${sql.id(fresh)} with (force)`.execute(admin);
+      await admin.destroy();
+    });
+    await sql`create database ${sql.id(fresh)}`.execute(admin);
+    const newConfig = { ...l.ctx.config, db: { ...l.ctx.config.db, name: fresh } };
+    const report = await restoreBackup({ ...l.ctx, config: newConfig }, made.path, hooks());
+    expect(report.cancelled).toBe(false);
+    const owner = createDb<AnySchema>(newConfig.db, newConfig.db.ownerUser, newConfig.db.ownerPassword, 1);
+    cleanups.push(() => owner.destroy());
+    expect(await ssoRows(owner)).toMatchObject({ identities: 1, events: 1, no_password: 1 });
+
+    // This install uses another provider: the old identity never matches, and the "no identity yet" safeguard counts only
+    // identities of the configured issuer, so a verified email links the same account (no duplicate).
+    const signed = await sql<{ outcome: string; user_id: string }>`
+      select outcome, user_id from kinship_auth.sso_sign_in('https://new-provider.test', 'ines-new', 'ines@hale.example',
+        true, null, null, false, null, 'restored-sso-token', 3600, 86400)`.execute(owner);
+    expect(signed.rows).toEqual([{ outcome: 'signed_in', user_id: ines }]);
+    expect(
+      (await sql`select count(*)::integer as n from users where email = 'ines@hale.example'`.execute(owner)).rows,
+    ).toEqual([{ n: 1 }]);
+  }, 150_000);
+});
