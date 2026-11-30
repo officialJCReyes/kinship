@@ -227,8 +227,9 @@ describe('each account has its own settings', () => {
   it('login returns the saved settings', async () => {
     await as('superadmin', 'PATCH', '/api/auth/me', { dateFormat: 'long' });
     const { login } = await import('./helpers/app.js');
+    const { signedInAccount } = await import('./helpers/app.js');
     const response = await login(t.app, f.account.superadmin.email);
-    expect(response.json().user).toMatchObject({ dateFormat: 'long' });
+    expect(((await signedInAccount(t.app, response)) as { user: object }).user).toMatchObject({ dateFormat: 'long' });
     await as('superadmin', 'PATCH', '/api/auth/me', { dateFormat: 'mdy' });
   });
 });

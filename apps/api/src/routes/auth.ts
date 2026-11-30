@@ -6,6 +6,9 @@ import type {
   LoginRequest,
   MeResponse,
   ResetRequest,
+  SessionStage,
+  SignInNext,
+  SignInResult,
   ResetRequestAccepted,
   UpdateMeRequest,
   UserSettings,
@@ -50,21 +53,42 @@ export function setSessionCookie(request: FastifyRequest, reply: FastifyReply, t
   });
 }
 
-/** Starts a session for a user and sets the cookie. */
+/**
+ * Starts a session for a user and sets the cookie. Every way of signing in calls this (password, setup, an invitation or a
+ * set-password link), and the database decides the stage (migration 0029): a SuperAdmin's session waits for a code, or for an
+ * authenticator to be set up, before it is a full one (ADR 0043). The caller answers with `signedIn` below.
+ */
 export async function startSession(
   deps: Pick<RouteDeps, 'db' | 'sessions'>,
   request: FastifyRequest,
   reply: FastifyReply,
   userId: string,
-): Promise<void> {
+): Promise<SessionStage> {
   const token = generateSessionToken();
-  const expiresAt = await createSession(deps.db, {
+  const session = await createSession(deps.db, {
     userId,
     tokenHash: hashToken(token),
     idleSeconds: deps.sessions.idleSeconds,
     maxSeconds: deps.sessions.maxSeconds,
   });
-  setSessionCookie(request, reply, token, expiresAt);
+  setSessionCookie(request, reply, token, session.expiresAt);
+  return session.stage;
+}
+
+/** The answer once a session started: the account when it is a full session, otherwise what comes next. */
+export async function signedIn(
+  db: Kysely<Database>,
+  userId: string,
+  stage: SessionStage,
+): Promise<SignInResult | undefined> {
+  if (stage !== 'full') return { next: stage } satisfies SignInNext;
+  // Read the signed-in person back through row-level security, as every other request does.
+  return readMe(db, userId);
+}
+
+/** Refuses a request without a full session before its body is even checked (onRequest), as the signed-in scope does. */
+export async function requireUser(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (!request.user) await reply.code(401).send({ error: 'unauthenticated' });
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void {
@@ -126,20 +150,23 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       if (needsRehash(login.passwordHash)) {
         await updatePasswordHash(db, login.userId, await hashPassword(body.password));
       }
-      await startSession(deps, request, reply, login.userId);
-      // Read the signed-in person back through row-level security, as every other request does.
-      const me = await readMe(db, login.userId);
-      return reply.send(me);
+      const stage = await startSession(deps, request, reply, login.userId);
+      return reply.send(await signedIn(db, login.userId, stage));
     },
   );
 
   app.post('/api/auth/logout', async (request, reply) => {
-    if (request.sessionTokenHash) await deleteSession(db, request.sessionTokenHash);
+    const tokenHash = request.sessionTokenHash ?? request.pending?.tokenHash;
+    if (tokenHash) await deleteSession(db, tokenHash);
     void reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return reply.code(204).send();
   });
 
   app.get('/api/auth/me', async (request, reply) => {
+    // A half-signed-in SuperAdmin: say which step is missing, so the web goes to the code step or the enrolment page.
+    if (request.pending) {
+      return reply.code(401).send({ error: request.pending.stage === 'totp' ? 'totp_required' : 'enrolment_required' });
+    }
     if (!request.user) return reply.code(401).send({ error: 'unauthenticated' });
     const me = await readMe(db, request.user.id);
     if (!me) return reply.code(401).send({ error: 'unauthenticated' });
@@ -152,6 +179,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     '/api/auth/password',
     {
       config: { rateLimit: requestLimit },
+      onRequest: requireUser,
       schema: {
         body: {
           type: 'object',
@@ -262,6 +290,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     '/api/auth/me',
     {
       config: { rateLimit: requestLimit },
+      onRequest: requireUser,
       schema: { body: { type: 'object', minProperties: 1, additionalProperties: true } },
     },
     async (request, reply) => {

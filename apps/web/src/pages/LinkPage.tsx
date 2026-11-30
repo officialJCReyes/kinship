@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { MIN_PASSWORD_LENGTH, NAME_MAX_LENGTH } from '@kinship/shared';
+import { isSignInNext, MIN_PASSWORD_LENGTH, NAME_MAX_LENGTH } from '@kinship/shared';
 import type { LinkLookup, MessageKey } from '@kinship/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -7,7 +7,7 @@ import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import * as api from '../api.js';
 import { ApiError } from '../api.js';
-import { meKey } from '../auth.js';
+import { recordSignIn } from '../auth.js';
 import { Field } from '../components/Field.js';
 import { CardHeader } from '../components/LogoMark.js';
 import { Loading } from '../components/States.js';
@@ -102,11 +102,13 @@ export function LinkPage() {
     if (tooShort || mismatch || nameMissing) return;
     setBusy(true);
     try {
-      const me = await api.acceptLink({ token, password, ...(askName ? { displayName: name.trim() } : {}) });
+      const result = await api.acceptLink({ token, password, ...(askName ? { displayName: name.trim() } : {}) });
       forgetFragmentToken();
       client.removeQueries({ queryKey: ['link'] });
-      client.setQueryData(meKey, me);
-      void navigate('/', { replace: true });
+      recordSignIn(client, result);
+      // A SuperAdmin's link ends at the code step or at enrolment, never signed in (step 55).
+      const next = isSignInNext(result) ? result.next : null;
+      void navigate(next === 'enrol' ? '/enrol' : next === 'totp' ? '/login' : '/', { replace: true });
     } catch (error) {
       if (error instanceof ApiError && error.code === 'invalid_link') {
         forgetFragmentToken();

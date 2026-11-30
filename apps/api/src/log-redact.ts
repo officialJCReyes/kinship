@@ -5,8 +5,12 @@
 // secret's value is replaced. nginx keeps query strings out of its access log altogether (apps/web/nginx/default.conf).
 import type { FastifyRequest } from 'fastify';
 
-/** Query parameters whose values are secrets. Compared without regard to case. */
-export const SECRET_QUERY_PARAMS = ['ticket', 'token'] as const;
+/**
+ * Query parameters whose values are secrets. Compared without regard to case. The two-step routes (step 55) take the code and
+ * return the secret in BODIES, which are never logged; `code`, `secret` and `recoveryCodes` are here in case one is ever sent
+ * in a URL.
+ */
+export const SECRET_QUERY_PARAMS = ['ticket', 'token', 'code', 'secret', 'recoverycodes'] as const;
 
 export const REDACTED = '[redacted]';
 

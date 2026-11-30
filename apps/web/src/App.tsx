@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useLayoutEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
-import { useSession, useSetupStatus } from './auth.js';
+import { usePendingStage, useSession, useSetupStatus } from './auth.js';
 import { AccountMenu } from './components/AccountMenu.js';
 import { Logo } from './components/Logo.js';
 import { WhatsNewHost } from './components/WhatsNew.js';
@@ -24,6 +24,7 @@ import { HomePage } from './pages/HomePage.js';
 import { ForgotPage } from './pages/ForgotPage.js';
 import { LinkPage } from './pages/LinkPage.js';
 import { SecurePage } from './pages/SecurePage.js';
+import { EnrolPage } from './pages/EnrolPage.js';
 import { RelationshipPage } from './pages/RelationshipPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { NoticeList, NoticeProvider } from './notices.js';
@@ -48,11 +49,14 @@ function Loading() {
 function RequireSignIn() {
   const setup = useSetupStatus();
   const session = useSession(setup.data?.needsSetup === false);
+  const pending = usePendingStage();
   const location = useLocation();
   if (setup.isPending) return <Loading />;
   if (setup.isError) return <p role="alert">{t('common.cannotReachApi')}</p>;
   if (setup.data.needsSetup) return <Navigate to="/setup" replace />;
   if (session.isPending) return <Loading />;
+  // A SuperAdmin half-signed-in (step 55): finish at the code step (on /login) or at enrolment.
+  if (!session.data && pending === 'enrol') return <Navigate to="/enrol" replace />;
   if (!session.data) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return (
     <>
@@ -66,11 +70,14 @@ function RequireSignIn() {
 function LoginRoute() {
   const setup = useSetupStatus();
   const session = useSession(setup.data?.needsSetup === false);
+  const pending = usePendingStage();
   if (setup.isPending) return <Loading />;
   if (setup.isError) return <p role="alert">{t('common.cannotReachApi')}</p>;
   if (setup.data.needsSetup) return <Navigate to="/setup" replace />;
   if (session.isPending) return <Loading />;
   if (session.data) return <Navigate to="/" replace />;
+  if (pending === 'enrol') return <Navigate to="/enrol" replace />;
+  // The password, or (pending === 'totp') the code step.
   return <LoginPage />;
 }
 
@@ -78,11 +85,14 @@ function LoginRoute() {
 function SetupRoute() {
   const setup = useSetupStatus();
   const session = useSession(setup.data?.needsSetup === false);
+  const pending = usePendingStage();
   if (setup.isPending) return <Loading />;
   if (setup.isError) return <p role="alert">{t('common.cannotReachApi')}</p>;
   if (setup.data.needsSetup) return <SetupPage />;
   // Just finished setup (signed in) or setup was already done earlier.
   if (session.isPending) return <Loading />;
+  // The first account is a SuperAdmin: the wizard ends on the enrolment page (step 55), which then opens the tree.
+  if (!session.data && pending === 'enrol') return <Navigate to="/enrol" replace />;
   // Setup just finished: the wizard created the signed-in person's own place on the tree, so go there.
   const personId = session.data?.user.personId;
   return (
@@ -91,6 +101,15 @@ function SetupRoute() {
       replace
     />
   );
+}
+
+/** /enrol: setting up two-step sign-in, for a SuperAdmin half-signed-in without an authenticator (EnrolPage decides). */
+function EnrolRoute() {
+  const setup = useSetupStatus();
+  if (setup.isPending) return <Loading />;
+  if (setup.isError) return <p role="alert">{t('common.cannotReachApi')}</p>;
+  if (setup.data.needsSetup) return <Navigate to="/setup" replace />;
+  return <EnrolPage />;
 }
 
 export function App() {
@@ -185,6 +204,7 @@ export function App() {
         >
           <Route path="/setup" element={<SetupRoute />} />
           <Route path="/login" element={<LoginRoute />} />
+          <Route path="/enrol" element={<EnrolRoute />} />
           {/* Invitations, set-password links, "Secure my account" and "Forgot password?": for people who are not signed in,
               so outside RequireSignIn. */}
           <Route path="/invite" element={<LinkPage />} />

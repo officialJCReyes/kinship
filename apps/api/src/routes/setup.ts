@@ -16,7 +16,7 @@ import { ApiError } from '../errors.js';
 import { cleanName } from '../people/names.js';
 import { parseSetupFamily } from '../people/setup-family.js';
 import { withUserTransaction } from '../request-context.js';
-import { readMe, settingsColumns, startSession } from './auth.js';
+import { settingsColumns, signedIn, startSession } from './auth.js';
 import { isValidEmail, normalizeEmail, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
 
@@ -168,8 +168,9 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
           trx.updateTable('users').set(settingsColumns(settings)).where('id', '=', userId).execute(),
         );
       }
-      await startSession(deps, request, reply, userId);
-      return reply.code(201).send(await readMe(db, userId));
+      const stage = await startSession(deps, request, reply, userId);
+      // The first account is a SuperAdmin: the answer is { next: 'enrol' }, and the wizard ends on the enrolment page.
+      return reply.code(201).send(await signedIn(db, userId, stage));
     },
   );
 

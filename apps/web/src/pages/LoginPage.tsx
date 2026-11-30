@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { SOURCE_URL } from '@kinship/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router';
 import { ApiError, fetchVersion } from '../api.js';
-import { useLogin } from '../auth.js';
+import { pendingKey, useCodeSignIn, useLogin, usePendingStage } from '../auth.js';
+import { useNotices } from '../notices.js';
 import { CardHeader } from '../components/LogoMark.js';
 import { Field } from '../components/Field.js';
 import { t } from '../i18n.js';
@@ -24,7 +25,116 @@ function loginErrorMessage(error: unknown): string {
   return t('common.unexpectedError');
 }
 
+function codeErrorMessage(error: unknown, recovery: boolean): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'invalid_code') return recovery ? t('totp.invalidRecovery') : t('totp.invalidCode');
+    if (error.code === 'rate_limited') {
+      return t('totp.rateLimited', { minutes: Math.max(1, Math.ceil((error.retryAfterSeconds ?? 60) / 60)) });
+    }
+    if (error.status === undefined || error.status >= 500) return t('common.cannotReachApi');
+  } else {
+    return t('common.cannotReachApi');
+  }
+  return t('common.unexpectedError');
+}
+
+/**
+ * The code step after a SuperAdmin's password (step 55, ADR 0043): a 6-digit code from the authenticator app, or one of the
+ * recovery codes. A session that waited too long (10 minutes) goes back to the password.
+ */
+function CodeStep({ onExpired }: { onExpired: () => void }) {
+  const [code, setCode] = useState('');
+  const [recovery, setRecovery] = useState(false);
+  const signIn = useCodeSignIn();
+  const { notify } = useNotices();
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    signIn.mutate(code.trim(), {
+      onSuccess: (me) => {
+        if (me.recoveryCodesLeft !== undefined)
+          notify('warning', t('totp.recoveryUsed', { count: me.recoveryCodesLeft }));
+      },
+      onError: (error) => {
+        if (error instanceof ApiError && error.status === 401) onExpired();
+      },
+    });
+  };
+  const toggle = () => {
+    setRecovery(!recovery);
+    setCode('');
+    signIn.reset();
+  };
+
+  return (
+    <section className="card narrow">
+      <CardHeader>
+        <h1>{t('totp.title')}</h1>
+      </CardHeader>
+      <p>{recovery ? t('totp.recoveryIntro') : t('totp.codeIntro')}</p>
+      <form onSubmit={onSubmit} noValidate>
+        {recovery ? (
+          <Field
+            key="recovery"
+            label={t('totp.recoveryCode')}
+            name="recovery-code"
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            required
+          />
+        ) : (
+          <Field
+            key="code"
+            label={t('totp.code')}
+            name="code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]*"
+            maxLength={6}
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            required
+          />
+        )}
+        {signIn.isError ? (
+          <div className="alert" role="alert">
+            {codeErrorMessage(signIn.error, recovery)}
+          </div>
+        ) : null}
+        <button className="button primary card-submit" type="submit" disabled={signIn.isPending}>
+          {signIn.isPending ? t('totp.submitting') : t('totp.submit')}
+        </button>
+      </form>
+      <p className="small">
+        <button type="button" className="link-button" onClick={toggle}>
+          {recovery ? t('totp.useApp') : t('totp.useRecovery')}
+        </button>
+      </p>
+    </section>
+  );
+}
+
 export function LoginPage() {
+  const pending = usePendingStage();
+  const client = useQueryClient();
+  const [expired, setExpired] = useState(false);
+  if (pending === 'totp') {
+    return (
+      <CodeStep
+        onExpired={() => {
+          setExpired(true);
+          client.setQueryData(pendingKey, null);
+        }}
+      />
+    );
+  }
+  return <PasswordStep expired={expired} />;
+}
+
+function PasswordStep({ expired }: { expired: boolean }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const login = useLogin();
@@ -42,6 +152,11 @@ export function LoginPage() {
       <CardHeader>
         <h1>{t('login.title')}</h1>
       </CardHeader>
+      {expired && !login.isError ? (
+        <div className="alert" role="alert">
+          {t('totp.expired')}
+        </div>
+      ) : null}
       <form onSubmit={onSubmit} noValidate>
         <Field
           label={t('login.email')}

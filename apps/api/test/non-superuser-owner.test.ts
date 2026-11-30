@@ -24,7 +24,7 @@ import { createObjectStore } from '../src/files/objects.js';
 import { createFilesService, MARKER } from '../src/files/state.js';
 import { sweepOrphans } from '../src/media/sweeper.js';
 import { readVersion } from '../src/version.js';
-import { PASSWORD, cookieHeader, login, post, CSRF } from './helpers/app.js';
+import { PASSWORD, cookieHeader, login, post, CSRF, registerOwner, signedInAccount } from './helpers/app.js';
 import { server } from './helpers/db.js';
 import { realMigrationsDir } from './helpers/migrations-dir.js';
 
@@ -70,6 +70,7 @@ beforeAll(async () => {
     loginRequestsPerMinute: 10_000,
   });
   await app.ready();
+  registerOwner(app, owner);
   let printed = '';
   await prepareSetupToken(db, 'http://kin.example', (text) => (printed = text));
   token = /^\s{4}(\S+)$/m.exec(printed)?.[1] ?? '';
@@ -117,7 +118,8 @@ describe('migrations and flows run as a role that is not a superuser', () => {
       person: { givenName: 'Marcus', surname: 'Hale' },
     });
     expect(response.statusCode).toBe(201);
-    const me = response.json() as { user: { personId: string | null; role: string } };
+    expect(response.json()).toEqual({ next: 'enrol' });
+    const me = (await signedInAccount(app, response)) as { user: { personId: string | null; role: string } };
     expect(me.user.role).toBe('superadmin');
     expect(me.user.personId).toEqual(expect.any(String));
     // Forced row-level security applies to the owner too: with nobody signed in it sees no people at all.

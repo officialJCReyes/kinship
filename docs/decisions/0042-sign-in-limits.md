@@ -112,5 +112,6 @@ limiters. Step 55 only adds configuration: the limiter class and `GuardSet` alre
 - An attacker behind the owner's own address (or a misconfigured proxy) can still lock the owner out for 15 minutes.
 - The per-account delay holds a connection open for up to 10 s; nginx allows 60 s on `/api`, and the sign-in form
   keeps its button disabled ("Signing in…") until the answer comes.
-- The error codes, messages and the e2e run (6 sign-ins, one address, all correct) do not change.
+- The error codes, messages and the e2e run (6 sign-ins from one address: 5 correct, plus the deliberate wrong one in
+  journey 10) do not change. Step 55 adds a code request after each SuperAdmin sign-in and one enrolment (ADR 0043).
 - No `UPGRADE.md` entry: no migration and nothing an admin has to do.

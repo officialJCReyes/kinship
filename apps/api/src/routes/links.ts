@@ -13,7 +13,7 @@ import { hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../auth/
 import { generateLinkToken, hashToken } from '../auth/tokens.js';
 import { mailReady, queuePasswordChanged, queueReset } from '../mail/flows.js';
 import { ApiError, fromDatabaseError } from '../errors.js';
-import { readMe, startSession } from './auth.js';
+import { signedIn, startSession } from './auth.js';
 import { retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
 
@@ -157,10 +157,11 @@ export function registerLinkRoutes(app: FastifyInstance, deps: RouteDeps): void 
       }
 
       limiters.linkIp.reset(request.ip);
-      await startSession(deps, request, reply, userId);
-      const me = await readMe(db, userId);
+      // A SuperAdmin's set-password link ends at the code step (or enrolment), never in a full session: having the email is
+      // not having the authenticator (ADR 0043).
+      const stage = await startSession(deps, request, reply, userId);
       void reply.code(201);
-      return me;
+      return signedIn(db, userId, stage);
     },
   );
 

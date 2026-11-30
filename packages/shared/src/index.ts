@@ -18,4 +18,5 @@ export * from './release-manifest.js';
 export * from './semver.js';
 export * from './settings.js';
 export * from './setup.js';
+export * from './totp.js';
 export * from './updates.js';

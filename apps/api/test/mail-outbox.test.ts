@@ -141,7 +141,7 @@ describe.each(CLOCKS)('with %s', (_clock, offsetMs) => {
       ]) {
         await expect(
           withUserTransaction(t.db, superId, (trx) =>
-            sql`select public.kinship_mail_enqueue('test', ${to}, null, ${subject}, 'x', null, null, ${T0})`.execute(
+            sql`select public.kinship_mail_enqueue('test', ${to}, null, ${subject}, 'x', null, null, ${T0}, null)`.execute(
               trx,
             ),
           ),

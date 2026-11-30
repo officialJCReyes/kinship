@@ -5,6 +5,7 @@
 // database with the owner role from the container's own settings.
 //
 //   docker compose exec -it api kinship set-password you@example.com
+//   docker compose exec api kinship reset-totp you@example.com
 import { pathToFileURL } from 'node:url';
 import { sql } from 'kysely';
 import { ConfigError, loadConfig } from './config.js';
@@ -38,11 +39,15 @@ export interface CliDeps {
 const USAGE = `Usage:
   kinship set-password <email>                  ask for a new password (typed twice, not shown)
   kinship set-password <email> --password-stdin  read the new password from standard input
+  kinship reset-totp <email>                    turn off two-step sign-in for an account (a lost phone, no recovery code)
 ${BACKUP_USAGE}
 
 set-password sets a new password for an account, signs it out everywhere, retires its open set-password and secure links,
 and unlocks it if "Secure my account" locked it. When email is set up, the account's owner gets the "password changed" notice.
-For when someone is locked out and email recovery is not available.`;
+For when someone is locked out and email recovery is not available.
+
+reset-totp deletes an account's authenticator (also one being set up), its recovery codes and every session. Its next
+sign-in sets up a new authenticator: until then, its password alone reaches that setup page, so sign in and set it up at once.`;
 
 const BACKUP_COMMANDS = ['backup', 'backup-list', 'backup-verify', 'backup-decrypt', 'restore'];
 
@@ -76,6 +81,61 @@ export async function changeUserPassword(
   return row ? { id: row.id, wasLocked: row.was_locked } : undefined;
 }
 
+/**
+ * Turns off two-step sign-in for an account (step 55, ADR 0043): its live and pending secrets, its recovery codes and every
+ * session are deleted, in one statement. Returns the account's role, or undefined when there is no such account.
+ */
+export async function resetTotp(db: UntypedDb, email: string): Promise<{ role: string; hadTotp: boolean } | undefined> {
+  const result = await sql<{ role: string; had_totp: boolean }>`
+    with target as (
+      select id, role from users where email = lower(${email.trim()}) for update
+    ), had as (
+      select exists (select 1 from user_totp t join target on t.user_id = target.id where t.secret is not null) as had_totp
+    ), secrets as (
+      delete from user_totp where user_id in (select id from target)
+    ), codes as (
+      delete from user_recovery_codes where user_id in (select id from target)
+    ), signed_out as (
+      delete from sessions where user_id in (select id from target)
+    )
+    select target.role, had.had_totp from target, had`.execute(db);
+  const row = result.rows[0];
+  return row ? { role: row.role, hadTotp: row.had_totp } : undefined;
+}
+
+async function runResetTotp(rest: string[], deps: CliDeps): Promise<number> {
+  const email = rest[0];
+  if (email === undefined || rest.length !== 1 || email.startsWith('--')) {
+    deps.err(USAGE);
+    return 2;
+  }
+  const db = deps.openDb();
+  let done: { role: string; hadTotp: boolean } | undefined;
+  try {
+    done = await db.transaction().execute((trx) => resetTotp(trx, email));
+  } finally {
+    await db.destroy();
+  }
+  const shown = email.trim().toLowerCase();
+  if (!done) {
+    deps.err(`There is no account with the email ${email}.`);
+    return 1;
+  }
+  deps.out(
+    done.hadTotp
+      ? `Two-step sign-in was reset for ${shown}: its authenticator and recovery codes are gone, and it was signed out everywhere.`
+      : `${shown} had no authenticator set up. Anything half set up was removed, and it was signed out everywhere.`,
+  );
+  if (done.role === 'superadmin') {
+    deps.out(
+      'Sign in as that account now and set up a new authenticator at once: until then, its password alone reaches that setup page.',
+    );
+  } else {
+    deps.out('That account is not a SuperAdmin, so it signs in with its password only.');
+  }
+  return 0;
+}
+
 /** Sets a new password hash and removes all of the account's sessions. Returns false when no such account. */
 export async function setUserPassword(db: UntypedDb, email: string, passwordHash: string): Promise<boolean> {
   return (await changeUserPassword(db, email, passwordHash)) !== undefined;
@@ -86,6 +146,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   if (command !== undefined && BACKUP_COMMANDS.includes(command)) {
     return runBackupCommand(command, rest, { out: deps.out, err: deps.err, ...deps.backup });
   }
+  if (command === 'reset-totp') return runResetTotp(rest, deps);
   if (command !== 'set-password') {
     deps.err(
       command === undefined || command === '--help' || command === 'help'

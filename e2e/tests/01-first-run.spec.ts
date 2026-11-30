@@ -5,6 +5,7 @@
 import { createAccount } from '../support/accounts.js';
 import { ADMIN, password, uniq } from '../support/data.js';
 import { expect, test } from '../support/fixtures.js';
+import { codeFor, rememberRecoveryCodes, rememberSecret, takeRecoveryCode } from '../support/totp.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -103,7 +104,28 @@ test('setup creates the Hale family at the end; then sign out, sign in and see t
   await expect(page.getByText('Update notices.')).toHaveCount(0);
   await page.getByRole('button', { name: 'Create my tree' }).click();
 
-  // Setup signs the new SuperAdmin in and opens their own place on the tree.
+  // The first account is a SuperAdmin: the wizard ends on setting up two-step sign-in (step 55), through the real API.
+  await expect(page).toHaveURL(/\/enrol$/);
+  await expect(page.getByRole('heading', { name: 'Set up two-step sign-in' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'QR code for your authenticator app' })).toBeVisible();
+  // At phone width: no sideways scroll.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  if (wide) await page.setViewportSize(wide);
+  // The run keeps the key the page shows (never logged), and types the app's code.
+  const key = ((await page.getByTestId('totp-secret').textContent()) ?? '').replaceAll(' ', '');
+  rememberSecret(ADMIN.email, key);
+  await page.getByLabel('Code from the app').fill(await codeFor(ADMIN.email));
+  await page.getByRole('button', { name: 'Turn on two-step sign-in' }).click();
+  await expect(page.getByRole('heading', { name: 'Save your recovery codes' })).toBeVisible();
+  const codes = await page.getByRole('list', { name: 'Recovery codes' }).locator('li').allTextContents();
+  expect(codes).toHaveLength(10);
+  rememberRecoveryCodes(ADMIN.email, codes);
+  await page.getByLabel('I have saved my recovery codes').check();
+  await page.getByRole('button', { name: 'Continue' }).click();
+
+  // Then their own place on the tree.
   await expect(page).toHaveURL(/\/tree\/[0-9a-f-]+$/);
   await expect(page.getByRole('button', { name: 'Account menu' })).toContainText('Marcus Hale');
 
@@ -117,7 +139,13 @@ test('setup creates the Hale family at the end; then sign out, sign in and see t
   await page.getByLabel('Email').fill(ADMIN.email);
   await page.getByLabel('Password').fill(password());
   await page.getByRole('button', { name: 'Sign in' }).click();
+  // The code step. A recovery code here (once); the API sign-ins of the other journeys use the app's code.
+  await expect(page.getByRole('heading', { name: 'Two-step sign-in' })).toBeVisible();
+  await page.getByRole('button', { name: 'Use a recovery code' }).click();
+  await page.getByLabel('Recovery code').fill(takeRecoveryCode(ADMIN.email));
+  await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page.getByRole('heading', { name: 'Welcome, Marcus Hale' })).toBeVisible();
+  await expect(page.getByText('You signed in with a recovery code. 9 left.')).toBeVisible();
 
   await page.getByRole('link', { name: 'Open my profile' }).click();
   await expect(page.getByRole('heading', { name: 'Marcus Hale' })).toBeVisible();

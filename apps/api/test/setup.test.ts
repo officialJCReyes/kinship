@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as store from '../src/auth/store.js';
 import { prepareSetupToken } from '../src/auth/startup.js';
 import { hashToken } from '../src/auth/tokens.js';
-import { CSRF, PASSWORD, createTestApp, insertUser, post, sessionCookie } from './helpers/app.js';
+import { CSRF, PASSWORD, createTestApp, insertUser, post, sessionCookie, signedInAccount } from './helpers/app.js';
 import type { TestApp } from './helpers/app.js';
 
 // Wrap needsSetup so a test can make its next answer "yes" (as it was for a request that began before setup finished).
@@ -97,7 +97,13 @@ describe('POST /api/setup', () => {
     const t = await freshInstall();
     const response = await post(t.app, '/api/setup', body(t.token));
     expect(response.statusCode).toBe(201);
-    expect(response.json()).toEqual({
+    // The first account is a SuperAdmin: setup ends at enrolment (step 55), never in a full session.
+    expect(response.json()).toEqual({ next: 'enrol' });
+    expect(
+      (await sql<{ stage: string }>`select stage from sessions`.execute(t.owner)).rows.map((row) => row.stage),
+    ).toEqual(['enrol']);
+    const account = await signedInAccount(t.app, response);
+    expect(account).toEqual({
       user: {
         id: expect.any(String),
         email: 'marcus@example.com',
@@ -121,7 +127,7 @@ describe('POST /api/setup', () => {
       },
       treeName: 'Hale Family',
     });
-    expect(JSON.stringify(response.json())).not.toMatch(/"password"|hash/i);
+    expect(JSON.stringify(account)).not.toMatch(/"password"|hash/i);
 
     const cookie = sessionCookie(response);
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Lax', path: '/' });
@@ -142,7 +148,7 @@ describe('POST /api/setup', () => {
       body(t.token, { person: { givenName: '  Marcus ', surname: 'Hale' } }),
     );
     expect(response.statusCode).toBe(201);
-    const { user } = response.json() as { user: { id: string; personId: string } };
+    const { user } = (await signedInAccount(t.app, response)) as { user: { id: string; personId: string } };
     expect(user.personId).toEqual(expect.any(String));
     const rows = await sql<{ given_name: string; surname: string; created_by: string; person_id: string }>`
       select p.given_name, p.surname, p.created_by, u.person_id from people p join users u on u.person_id = p.id`.execute(
@@ -330,7 +336,7 @@ describe('POST /api/setup with the new account’s own display settings', () => 
       }),
     );
     expect(response.statusCode).toBe(201);
-    expect(response.json().user).toMatchObject({
+    expect(((await signedInAccount(t.app, response)) as { user: object }).user).toMatchObject({
       colorScheme: 'slate',
       theme: 'dark',
       dateFormat: 'iso',

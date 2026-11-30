@@ -88,6 +88,8 @@ export function AdminUsersPage() {
 
   if (!me) return <Loading />;
   const rows = accounts.data?.accounts ?? [];
+  // SuperAdmins only: who has not set up two-step sign-in yet (step 55).
+  const withoutTwoStep = accounts.data?.superAdminsWithoutTwoStep ?? [];
   const takenPersonIds = rows.flatMap((row) => (row.person ? [row.person.id] : []));
 
   const show = (created: LinkCreated, who: string, replaced: boolean) => {
@@ -343,6 +345,11 @@ export function AdminUsersPage() {
         </ActionButton>
       </div>
       <p className="muted">{t('users.intro')}</p>
+      {withoutTwoStep.length > 0 ? (
+        <p className="callout warn" role="status">
+          {t('users.withoutTwoStep', { count: withoutTwoStep.length, names: withoutTwoStep.join(', ') })}
+        </p>
+      ) : null}
       {failure ? (
         <div className="alert" role="alert">
           {errorMessage(failure)}

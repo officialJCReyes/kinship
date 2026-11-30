@@ -7,7 +7,7 @@ import * as passwords from '../src/auth/passwords.js';
 import { prepareSetupToken } from '../src/auth/startup.js';
 import { checkSetupToken } from '../src/auth/store.js';
 import { hashToken } from '../src/auth/tokens.js';
-import { CSRF, PASSWORD, createTestApp, post } from './helpers/app.js';
+import { CSRF, PASSWORD, createTestApp, post, signedInAccount } from './helpers/app.js';
 import type { TestApp } from './helpers/app.js';
 
 // Count the password hashes, so a test can show that a refused request never reached argon2.
@@ -129,7 +129,10 @@ describe('POST /api/setup with a family', () => {
     const token = await reset(t);
     const response = await post(t.app, '/api/setup', body(token, HALE, { settings: { colorScheme: 'slate' } }));
     expect(response.statusCode).toBe(201);
-    const me = response.json() as { user: { id: string; personId: string; colorScheme: string }; treeName: string };
+    const me = (await signedInAccount(t.app, response)) as {
+      user: { id: string; personId: string; colorScheme: string };
+      treeName: string;
+    };
     expect(me.treeName).toBe('Hale Family');
     expect(me.user.colorScheme).toBe('slate');
 
@@ -217,7 +220,7 @@ describe('POST /api/setup with a family', () => {
       }),
     );
     expect(response.statusCode).toBe(201);
-    expect((response.json() as { user: Record<string, string> }).user).toMatchObject({
+    expect(((await signedInAccount(t.app, response)) as { user: Record<string, string> }).user).toMatchObject({
       colorScheme: 'graphite',
       theme: 'dark',
       dateFormat: 'iso',
@@ -716,7 +719,7 @@ describe('the legacy `person` field and settings still work', () => {
     );
     expect(response.statusCode).toBe(201);
     expect((await snapshot(t)).people).toEqual(['Marcus Hale']);
-    const me = response.json() as { user: { personId: string | null } };
+    const me = (await signedInAccount(t.app, response)) as { user: { personId: string | null } };
     expect(me.user.personId).not.toBeNull();
   });
 
@@ -724,7 +727,7 @@ describe('the legacy `person` field and settings still work', () => {
     const t = await freshInstall();
     const response = await post(t.app, '/api/setup', body(t.token, undefined, { settings: { theme: 'dark' } }));
     expect(response.statusCode).toBe(201);
-    expect((response.json() as { user: { theme: string } }).user.theme).toBe('dark');
+    expect(((await signedInAccount(t.app, response)) as { user: { theme: string } }).user.theme).toBe('dark');
   });
 
   it('creates only the account when neither is sent', async () => {

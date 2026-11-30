@@ -4,6 +4,18 @@ Notes for upgrading from one release to the next, newest first. Read the section
 
 ## Unreleased (will become 0.4.0)
 
+### Two-step sign-in for every SuperAdmin: set it up straight after upgrading (migration 0029)
+
+From 0.4.0 every SuperAdmin signs in with their password **and** a 6-digit code from an authenticator app (see "Two-step sign-in for SuperAdmins" in INSTALL.md). Other roles are not affected.
+
+- **Do this first:** right after the upgrade, every SuperAdmin signs in and sets up the authenticator app, and saves the ten recovery codes it shows once. **Until they do, their password alone reaches that setup page**, and whoever finishes it first owns the second step. **Admin → Users** lists the SuperAdmins who have not done it yet.
+- **SuperAdmins signed in at the upgrade** are sent to that setup page (their sessions move to it and end within 10 minutes). Everyone else stays signed in.
+- **A SuperAdmin who loses their phone and their recovery codes:** `docker compose exec api kinship reset-totp <email>`, then they sign in and set it up again at once.
+- **Restoring a backup from before 0.4.0** brings its SuperAdmins back without two-step sign-in; they set it up again at their next sign-in.
+- **The authenticator secrets are stored in the database**, like the password hashes (ADR 0043 explains why). KinShip's backups are encrypted; a database dump you make by hand is not, so protect it like your `.env`.
+
+Migration 0029 only adds: two tables (`user_totp`, `user_recovery_codes`), a `stage` for each session, and new database functions. It also removes an old form of an internal email function that nothing has used since 0028 (#302). To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0029.tar.enc` from 0.3.0).
+
 ### Database: migration 0028 adds what the email flows need (nothing to do)
 
 Migration 0028 prepares invitations, password resets and the "password changed" notice by email. It only adds: a third kind of account link (`secure`, for the **Secure my account** button in the notice), where a set-password link came from (`origin`: an admin, or by email), a lock an account can have (`users.password_locked_at`, set only by that button), the link a queued email carries (`mail_outbox.link_token_hash`, a hash, never the link), and `reset_email` as a way a password changed. No row changes meaning.
@@ -47,7 +59,7 @@ An empty result means nothing was kept aside. For each row that is there, open t
 docker compose exec db psql -U kinship -d kinship -c "DELETE FROM people_surname_particle_leftover WHERE person_id = '<id>';"
 ```
 
-The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0028.tar.enc` from 0.3.0); it still holds both columns.
+The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0029.tar.enc` from 0.3.0); it still holds both columns.
 
 ## 0.3.0
 
