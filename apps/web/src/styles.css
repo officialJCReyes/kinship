@@ -3331,3 +3331,55 @@ fieldset.link-children label {
   color: var(--crit);
   font-weight: 600;
 }
+
+/* Two-step sign-in (step 55): the enrolment page and the recovery codes. Works at 360 px; buttons keep 36 px. */
+.enrol .actions {
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.enrol .actions .button {
+  min-height: 36px;
+}
+
+.enrol-step {
+  margin: 18px 0 8px;
+  font-size: 16px;
+}
+
+.qr-frame {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0 12px;
+}
+
+.qr-code {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.enrol-key code,
+.recovery-codes code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 16px;
+  margin: 12px 0 16px;
+  padding-left: 1.6em;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  min-height: 36px;
+}

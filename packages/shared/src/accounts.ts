@@ -183,6 +183,11 @@ export interface AccountSummary {
 
 export interface AccountsResponse {
   accounts: AccountSummary[];
+  /**
+   * For a SuperAdmin only (absent for a FamilyAdmin): the names of the enabled SuperAdmins who have not set up two-step
+   * sign-in yet (step 55, ADR 0043). Until they do, their password alone reaches the enrolment page.
+   */
+  superAdminsWithoutTwoStep?: string[];
 }
 
 /**

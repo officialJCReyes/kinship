@@ -64,6 +64,11 @@ import type {
   PersonResponse,
   SetupRequest,
   SetupStatus,
+  SessionStage,
+  SignInResult,
+  TotpEnrolConfirmed,
+  TotpEnrolStart,
+  TotpSignedIn,
   RelationshipResponse,
   TreeResponse,
   UnionInput,
@@ -173,18 +178,51 @@ export async function fetchSetupStatus(signal?: AbortSignal): Promise<SetupStatu
   return reply.body as SetupStatus;
 }
 
-/** The signed-in person, or null when nobody is signed in. */
-export async function fetchMe(signal?: AbortSignal): Promise<MeResponse | null> {
+/**
+ * Who this browser is: signed in (`me`), half-signed-in as a SuperAdmin who still has the code step or the setup of an
+ * authenticator to do (`pending`, step 55), or neither.
+ */
+export async function fetchSession(
+  signal?: AbortSignal,
+): Promise<{ me: MeResponse | null; pending: Exclude<SessionStage, 'full'> | null }> {
   const reply = await send('GET', '/api/auth/me', undefined, signal);
-  if (reply.status === 401) return null;
+  if (reply.status === 401) {
+    const code = asRecord(reply.body).error;
+    return {
+      me: null,
+      pending: code === 'totp_required' ? 'totp' : code === 'enrolment_required' ? 'enrol' : null,
+    };
+  }
   if (reply.status !== 200 || !('user' in asRecord(reply.body))) fail('/api/auth/me', reply);
-  return reply.body as MeResponse;
+  return { me: reply.body as MeResponse, pending: null };
 }
 
-export async function login(request: LoginRequest): Promise<MeResponse> {
+/** The password. A SuperAdmin's answer is the next step ({ next: 'totp' | 'enrol' }), not the account. */
+export async function login(request: LoginRequest): Promise<SignInResult> {
   const reply = await send('POST', '/api/auth/login', request);
   if (reply.status !== 200) fail('/api/auth/login', reply);
-  return reply.body as MeResponse;
+  return reply.body as SignInResult;
+}
+
+/** The code step: a 6-digit code or a recovery code. */
+export async function signInWithCode(code: string): Promise<TotpSignedIn> {
+  const reply = await send('POST', '/api/auth/totp', { code });
+  if (reply.status !== 200) fail('/api/auth/totp', reply);
+  return reply.body as TotpSignedIn;
+}
+
+/** A new secret for the authenticator app (shown once), kept as the one being set up. */
+export async function startEnrolment(): Promise<TotpEnrolStart> {
+  const reply = await send('POST', '/api/auth/totp/enrol', {});
+  if (reply.status !== 200) fail('/api/auth/totp/enrol', reply);
+  return reply.body as TotpEnrolStart;
+}
+
+/** The first code from the app: turns two-step sign-in on and returns the recovery codes (shown once). */
+export async function confirmEnrolment(code: string): Promise<TotpEnrolConfirmed> {
+  const reply = await send('POST', '/api/auth/totp/enrol/confirm', { code });
+  if (reply.status !== 200) fail('/api/auth/totp/enrol/confirm', reply);
+  return reply.body as TotpEnrolConfirmed;
 }
 
 export async function logout(): Promise<void> {
@@ -349,10 +387,11 @@ export async function fetchMaintenance(signal?: AbortSignal): Promise<Maintenanc
   }
 }
 
-export async function setup(request: SetupRequest): Promise<MeResponse> {
+/** The first account is a SuperAdmin: the answer is { next: 'enrol' } (step 55). */
+export async function setup(request: SetupRequest): Promise<SignInResult> {
   const reply = await send('POST', '/api/setup', request);
   if (reply.status !== 201) fail('/api/setup', reply);
-  return reply.body as MeResponse;
+  return reply.body as SignInResult;
 }
 
 // --- People, relationships and the tree. Every path here is in PEOPLE_ROUTES (a test checks it). ---
@@ -735,11 +774,11 @@ export async function lookupLink(token: string, signal?: AbortSignal): Promise<L
   return reply.body as LinkLookup;
 }
 
-/** Accepts an invitation or a set-password link; the answer is the new, signed-in account. */
-export async function acceptLink(request: AcceptLinkRequest): Promise<MeResponse> {
+/** Accepts an invitation or a set-password link; the answer is the signed-in account, or a SuperAdmin's next step. */
+export async function acceptLink(request: AcceptLinkRequest): Promise<SignInResult> {
   const reply = await send('POST', '/api/links/accept', request);
   if (reply.status !== 201) fail('/api/links/accept', reply);
-  return reply.body as MeResponse;
+  return reply.body as SignInResult;
 }
 
 /** What the sign-in page may offer (only whether "Forgot password?" sends an email). */

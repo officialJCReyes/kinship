@@ -7,6 +7,7 @@ import { MAIL_ERROR_CODES } from './mail.js';
 import { PEOPLE_ERROR_CODES } from './people.js';
 import { SETUP_ERROR_CODES } from './setup.js';
 import { UPDATE_ERROR_CODES } from './updates.js';
+import { TOTP_ERROR_CODES } from './totp.js';
 import type { SetupFamily } from './setup.js';
 import type {
   ColorScheme,
@@ -147,6 +148,8 @@ export const API_ERROR_CODES = [
   ...MEDIA_ERROR_CODES,
   // Email (see mail.ts).
   ...MAIL_ERROR_CODES,
+  // Two-step sign-in (see totp.ts).
+  ...TOTP_ERROR_CODES,
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
