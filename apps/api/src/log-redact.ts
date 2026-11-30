@@ -8,9 +8,28 @@ import type { FastifyRequest } from 'fastify';
 /**
  * Query parameters whose values are secrets. Compared without regard to case. The two-step routes (step 55) take the code and
  * return the secret in BODIES, which are never logged; `code`, `secret` and `recoveryCodes` are here in case one is ever sent
- * in a URL. Step 55c's My settings routes add `password` (with a code, to set up a new authenticator), in a body too.
+ * in a URL. Step 55c's My settings routes add `password` (with a code, to set up a new authenticator), in a body too. Step 56
+ * adds the OpenID Connect parameters.
  */
-export const SECRET_QUERY_PARAMS = ['ticket', 'token', 'code', 'secret', 'recoverycodes', 'password'] as const;
+export const SECRET_QUERY_PARAMS = [
+  'ticket',
+  'token',
+  'code',
+  'secret',
+  'recoverycodes',
+  'password',
+  // Single sign-on (step 56): the provider sends `code` and `state` back to /api/auth/oidc/callback in the query string. The
+  // others never come in a URL to us, and are here in case one ever does.
+  'state',
+  'nonce',
+  'code_verifier',
+  'id_token',
+  'access_token',
+  'refresh_token',
+  'client_secret',
+  'session_state',
+  'invite',
+] as const;
 
 export const REDACTED = '[redacted]';
 

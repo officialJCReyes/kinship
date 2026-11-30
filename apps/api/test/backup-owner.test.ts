@@ -80,6 +80,7 @@ const context = (): BackupContext => ({
     backup: { enabled: true, dir, passphrase: PASS, skipSafetyCopy: false },
     files: { dir: join(dir, 'files'), key: undefined },
     mail: { provider: 'off' },
+    oidc: { enabled: false },
   },
   tools: testTools(),
   log: () => undefined,

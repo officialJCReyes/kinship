@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createLimiters, RESET_KEYS } from '../src/app.js';
 import type { Limiters } from '../src/app.js';
 import { CSRF } from './helpers/app.js';
+import { createMockProvider, mockOidcService, PROVIDER_NAME } from './helpers/mock-oidc.js';
 import { flowSetup, linkIn, outbox } from './helpers/flows.js';
 import type { FlowSetup } from './helpers/flows.js';
 
@@ -137,11 +138,11 @@ describe('every address gets the same answer', () => {
     expect(rows.at(-1)?.status).toBe('sent'); // the newest link always goes
   });
 
-  it('is the same when email is off, and when sign-in is by single sign-on only', async () => {
+  it('is the same when email is off; while single sign-on is on it is refused for every address (403)', async () => {
     const reference = fingerprint(await ask('nobody@hale.example'));
     await settle();
     const off = await flowSetup({ config: { provider: 'off' } });
-    const sso = await flowSetup({ app: { ssoOnly: () => true } });
+    const sso = await flowSetup({ app: { oidc: mockOidcService(await createMockProvider()) } });
     try {
       for (const other of [off, sso]) {
         const response = await other.t.app.inject({
@@ -150,7 +151,13 @@ describe('every address gets the same answer', () => {
           payload: { email: 'member@example.com' },
           headers: { ...CSRF },
         });
-        expect(fingerprint(response)).toEqual(reference);
+        if (other === sso) {
+          // Install-wide: the same 403 for every address, before anything is looked up (ADR 0044).
+          expect(response.statusCode).toBe(403);
+          expect(response.json()).toEqual({ error: 'local_sign_in_disabled' });
+        } else {
+          expect(fingerprint(response)).toEqual(reference);
+        }
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(await other.flush()).toEqual([]);
         expect(await outbox(other.t)).toEqual([]);
@@ -275,16 +282,19 @@ describe('the silent limits', () => {
 });
 
 describe('GET /api/auth/options', () => {
-  it('says only whether "Forgot password?" sends an email, and is never cached', async () => {
+  it('says only whether "Forgot password?" sends an email and whether single sign-on is on, and is never cached', async () => {
     const response = await s.t.app.inject({ url: '/api/auth/options' });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ resetByEmail: true });
+    expect(response.json()).toEqual({ resetByEmail: true, sso: null });
     expect(response.headers['cache-control']).toBe('no-store');
     const off = await flowSetup({ config: { provider: 'off' } });
-    const sso = await flowSetup({ app: { ssoOnly: () => true } });
+    const sso = await flowSetup({ app: { oidc: mockOidcService(await createMockProvider()) } });
     try {
-      expect((await off.t.app.inject({ url: '/api/auth/options' })).json()).toEqual({ resetByEmail: false });
-      expect((await sso.t.app.inject({ url: '/api/auth/options' })).json()).toEqual({ resetByEmail: false });
+      expect((await off.t.app.inject({ url: '/api/auth/options' })).json()).toEqual({ resetByEmail: false, sso: null });
+      expect((await sso.t.app.inject({ url: '/api/auth/options' })).json()).toEqual({
+        resetByEmail: false,
+        sso: { providerName: PROVIDER_NAME },
+      });
     } finally {
       await off.close();
       await sso.close();

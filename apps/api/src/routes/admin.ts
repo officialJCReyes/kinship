@@ -86,7 +86,16 @@ async function invitationDetails(
  * The Users page: accounts, invitations and set-password links. Admins only (the API says 403 to anyone else, and
  * the database functions check again). A response that carries a link, or that is about links, is never cached.
  */
-export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit, flow: FlowDeps): void {
+export function registerAdminRoutes(
+  app: FastifyInstance,
+  limit: RouteLimit,
+  flow: FlowDeps,
+  /** Single sign-on is on (step 56, ADR 0044): set-password links are refused, they would make a password nobody can use. */
+  ssoOnly: () => boolean = () => false,
+): void {
+  const refuseResetWhileSso = (kind: 'invite' | 'reset') => {
+    if (kind === 'reset' && ssoOnly()) throw new ApiError(403, 'local_sign_in_disabled');
+  };
   app.addHook('onSend', async (_request, reply) => {
     void reply.header('Cache-Control', 'no-store');
   });
@@ -181,6 +190,7 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit, flo
       const token = generateLinkToken();
       const created = await request.withTransaction(async (trx) => {
         const link = await regenerateLink(trx, id, hashToken(token));
+        refuseResetWhileSso(link.kind);
         if (link.kind !== 'invite') throw conflict('not_an_invitation');
         const row = (await listOpenLinks(trx)).find((open) => open.id === id);
         if (!row?.email) throw notFound('link_not_found');
@@ -548,7 +558,12 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit, flo
       const { id } = request.params as { id: string };
       if (!isUuid(id)) throw notFound('link_not_found');
       const token = generateLinkToken();
-      const created = await request.withTransaction((trx) => regenerateLink(trx, id, hashToken(token)));
+      // Refused (and rolled back) for a set-password link while single sign-on is on.
+      const created = await request.withTransaction(async (trx) => {
+        const link = await regenerateLink(trx, id, hashToken(token));
+        refuseResetWhileSso(link.kind);
+        return link;
+      });
       return { linkId: created.id, kind: created.kind, token, expiresAt: created.expiresAt.toISOString() };
     },
   );
@@ -564,6 +579,7 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit, flo
     '/api/admin/accounts/:id/set-password-link',
     { config: limit, schema: { params: idParams } },
     async (request, reply): Promise<LinkCreated> => {
+      if (ssoOnly()) throw new ApiError(403, 'local_sign_in_disabled');
       const { id } = request.params as { id: string };
       if (!isUuid(id)) throw notFound('account_not_found');
       const token = generateLinkToken();

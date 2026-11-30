@@ -33,6 +33,9 @@ const PUBLIC_ROUTES = [
   'POST /api/links/lookup',
   'POST /api/links/accept',
   'POST /api/links/secure',
+  // Single sign-on (step 56): start answers the provider's address; the callback signs in and only ever redirects.
+  'POST /api/auth/oidc/start',
+  'GET /api/auth/oidc/callback',
 ];
 
 const ID = '00000000-0000-4000-8000-000000000000';

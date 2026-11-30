@@ -14,7 +14,7 @@ import { generateLinkToken, hashToken } from '../auth/tokens.js';
 import { mailReady, queuePasswordChanged, queueReset } from '../mail/flows.js';
 import { ApiError, fromDatabaseError } from '../errors.js';
 import { signedIn, startSession } from './auth.js';
-import { retrySeconds, sleep } from './shared.js';
+import { LOCAL_SIGN_IN_DISABLED, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
 
 const GLOBAL_KEY = 'links';
@@ -112,6 +112,9 @@ export function registerLinkRoutes(app: FastifyInstance, deps: RouteDeps): void 
       },
     },
     async (request, reply) => {
+      // Single sign-on is on: an invitation is accepted only through the provider, and a set-password link would make a
+      // password nobody can use (ADR 0044).
+      if (deps.ssoOnly()) return reply.code(403).send(LOCAL_SIGN_IN_DISABLED);
       const limited = await tooMany(request, reply);
       if (limited) return limited;
       const body = request.body as AcceptLinkRequest;
@@ -187,7 +190,8 @@ export function registerLinkRoutes(app: FastifyInstance, deps: RouteDeps): void 
       try {
         emailed = await db.transaction().execute(async (trx) => {
           const recipient = await useSecureLink(trx, hashToken(token.trim()), hashToken(resetToken));
-          if (!mailReady(mail)) return false;
+          // While single sign-on is on no reset email goes: the way back in is the provider (ADR 0044).
+          if (!mailReady(mail) || deps.ssoOnly()) return false;
           await queueReset(trx, { ...deps.flow, mail }, recipient, resetToken);
           return true;
         });

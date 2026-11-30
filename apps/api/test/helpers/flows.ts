@@ -11,6 +11,7 @@ import type { MailService } from '../../src/mail/outbox.js';
 import type { OutgoingMail } from '../../src/mail/transport.js';
 import { createTestApp } from './app.js';
 import type { TestApp } from './app.js';
+import { oidcSessionCookie } from './mock-oidc.js';
 import { buildFamily, signInAll } from './family.js';
 import type { Family } from './family.js';
 import { memoryTransport } from './fake-mail.js';
@@ -61,7 +62,12 @@ export async function flowSetup(
   holder.t = t;
   const family = await buildFamily(t.owner);
   await sql`insert into family_tree (id, name) values (true, 'Hale Family')`.execute(t.owner);
-  const as = await signInAll(t.app, family);
+  // While single sign-on is on there is no password sign-in: each account gets an SSO session (made as the owner).
+  const as = await signInAll(
+    t.app,
+    family,
+    options.app?.oidc ? (account) => oidcSessionCookie(t.owner, account.id) : undefined,
+  );
   let seen = 0;
   return {
     t,
