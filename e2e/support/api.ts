@@ -4,6 +4,7 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { BASE_URL } from './stack.js';
+import { finishSignIn } from './totp.js';
 
 const HEADERS = { 'X-KinShip-Request': '1', Origin: BASE_URL };
 
@@ -13,9 +14,11 @@ export interface Made {
   surname: string;
 }
 
+/** Signs in through the API, with the two-step code (support/totp.ts) when the api asks for one. Still one sign-in. */
 export async function signIn(page: Page, email: string, password: string): Promise<void> {
   const response = await page.request.post('/api/auth/login', { headers: HEADERS, data: { email, password } });
   expect(response.status(), 'sign in through the API').toBe(200);
+  await finishSignIn(page.request, email, response);
 }
 
 export async function createPerson(

@@ -186,7 +186,7 @@ assert_seed_after_upgrade() {
   # Through the API, as an admin signed in just for this check (a fresh cookie jar: the main one may predate a restore).
   local jar2="$work/assert-cookies.txt" code
   rm -f "$jar2"
-  expect 200 "$(login_status "$admin_email" "$admin_password" -c "$jar2")" "sign-in for the seed checks"
+  expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$jar2")" "sign-in for the seed checks"
   expect "$real" "$(curl -s -b "$jar2" "${base}/api/people?limit=50" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["items"]))')" "people in GET /api/people (the two placeholders are left out)"
   if [ "$SEED_PARTICLES" = "1" ]; then
     expect "Rosa" "$(curl -s -b "$jar2" "${base}/api/people?q=de%20la%20cruz" | python3 -c 'import json,sys; print(" ".join(p["givenName"] for p in json.load(sys.stdin)["items"]))')" "search for a folded surname with its particle"

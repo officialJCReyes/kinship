@@ -83,7 +83,7 @@ assert_seed_after_upgrade() {
   # refuses a second account for Vera and a placeholder. (A fresh cookie jar: the main one may predate a restore.)
   local jar2="$work/assert-cookies.txt" list ids refused
   rm -f "$jar2"
-  expect 200 "$(login_status "$admin_email" "$admin_password" -c "$jar2")" "sign-in for the seed checks"
+  expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$jar2")" "sign-in for the seed checks"
   list="$(curl -s -b "$jar2" "${base}/api/people?limit=50")"
   expect "9" "$(echo "$list" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["items"]))')" "people in GET /api/people (the two placeholders are left out)"
   expect "0" "$(echo "$list" | python3 -c 'import json,sys; print(sum(1 for p in json.load(sys.stdin)["items"] if p.get("isPlaceholder") or not p.get("givenName")))')" "placeholders in GET /api/people"
