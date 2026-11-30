@@ -46,6 +46,9 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+# Signing in as the SuperAdmin, with the two-step code when the api asks for one (kinship_sign_in, totp_finish; step 55).
+# shellcheck source=scripts/totp.sh
+. "$repo/scripts/totp.sh"
 
 expect() { # expect <expected> <actual> <what>
   [ "$2" = "$1" ] || fail "$3: expected $1, got $2"
@@ -118,8 +121,11 @@ expect 400 "$(status -X POST -H 'X-KinShip-Request: 1' -H 'Content-Type: applica
 wrong="$(post /api/setup '{"token":"not-the-token","displayName":"X","email":"x@example.com","password":"aaaaaaaaaaaa","treeName":"X"}' -o /dev/null -w '%{http_code}')"
 [ "$wrong" = "403" ] || fail "a wrong token should be refused (got $wrong)"
 jar="$work/cookies.txt"
-created="$(post /api/setup "$(setup_body "$token" "Smoke Test" "$email" "$password" "Smoke Family")" -c "$jar" -w ' %{http_code}')"
-[ "${created##* }" = "201" ] || fail "setup failed: $created"
+created="$(post /api/setup "$(setup_body "$token" "Smoke Test" "$email" "$password" "Smoke Family")" -c "$jar" -o "$work/setup-answer.json" -w '%{http_code}')"
+[ "$created" = "201" ] || fail "setup failed: $created $(cat "$work/setup-answer.json")"
+# A SuperAdmin enrols in two-step sign-in straight after setup once the api asks for it; until then this does nothing.
+expect 200 "$(totp_finish "$jar" "$email" "$work/setup-answer.json")" "two-step sign-in after setup"
+rm -f "$work/setup-answer.json"
 [ "$(curl -s -b "$jar" "${base}/api/auth/me" | json "['treeName']")" = "Smoke Family" ] || fail "not signed in after setup"
 second="$(post /api/setup "$(setup_body "$token" X y@example.com "$password" X)" -w ' %{http_code}')"
 [ "${second##* }" = "409" ] || fail "a second setup should be refused with 409: $second"
@@ -130,7 +136,7 @@ expect 401 "$(status -b "$jar" "${base}/api/auth/me")" "still signed in after lo
 expect 403 "$(status -X POST -H 'Content-Type: application/json' -d '{}' "${base}/api/auth/login")" "a request without the CSRF header should be refused"
 expect 401 "$(login_status "$email" "wrong wrong wrong")" "a wrong password should be refused"
 rm -f "$jar"
-expect 200 "$(login_status "$email" "${password}" -c "$jar")" "sign in"
+expect 200 "$(kinship_sign_in "$email" "${password}" "$jar")" "sign in"
 grep -q "HttpOnly" "$jar" || fail "the session cookie is not HttpOnly"
 
 step "Behind an HTTPS proxy the cookie is marked Secure (the default TRUST_PROXY works)"
@@ -156,7 +162,7 @@ expect 200 "$(login_status "$email" "${new_password}")" "the new password does n
 step "Photos: an upload through the web container is stored encrypted and served back; too big a body is refused by nginx"
 # set-password signed everyone out: sign in again with the new password.
 rm -f "$jar"
-expect 200 "$(login_status "$email" "${new_password}" -c "$jar")" "sign-in before the photo step"
+expect 200 "$(kinship_sign_in "$email" "${new_password}" "$jar")" "sign-in before the photo step"
 python3 - "$work/photo.png" <<'PY'
 import struct, sys, zlib
 w = h = 64
@@ -206,7 +212,7 @@ expect 401 "$(login_status "$email" "${third_password}")" "the password changed 
 expect 200 "$(login_status "$email" "${new_password}")" "the password from the backup does not work after the restore"
 [ "$(curl -s "${base}/api/setup/status" | json "['needsSetup']")" = "False" ] || fail "setup is needed again after a restore"
 rm -f "$jar"
-expect 200 "$(login_status "$email" "${new_password}" -c "$jar")" "sign-in after the restore (everyone is signed out by it)"
+expect 200 "$(kinship_sign_in "$email" "${new_password}" "$jar")" "sign-in after the restore (everyone is signed out by it)"
 expect 1 "$(curl -s -b "$jar" "${base}/api/admin/files" | json "['photos']")" "photos after the restore"
 curl -s -b "$jar" -o "$work/photo-restored.png" "${base}/api/media/${photo_id}/avatar"
 expect "$avatar_sum" "$(openssl dgst -sha256 "$work/photo-restored.png" | awk '{print $NF}')" "the avatar's bytes after the restore"
@@ -214,5 +220,6 @@ expect "$avatar_sum" "$(openssl dgst -sha256 "$work/photo-restored.png" | awk '{
 step "No password appears in any log (the setup token is shown once, on purpose)"
 leaked="$({ compose logs --no-color; echo "$backup_out"; echo "$restore_out"; } | grep -F -e "$password" -e "$new_password" -e "$third_password" -e "$owner_password" -e "$app_password" -e "$backup_passphrase" || true)"
 [ -z "$leaked" ] || fail "a password appears in the logs"
+{ compose logs --no-color; echo "$backup_out"; echo "$restore_out"; } | totp_leak_check || fail "a two-step secret or recovery code appears in the logs"
 
 printf '\nSMOKE TEST PASSED (version %s)\n' "$version"

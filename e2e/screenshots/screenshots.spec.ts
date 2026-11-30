@@ -9,6 +9,7 @@ import { expect, test } from '@playwright/test';
 import { createChild, createPerson, createUnion } from '../support/api.js';
 import type { Made } from '../support/api.js';
 import { BASE_URL } from '../support/stack.js';
+import { finishSignIn } from '../support/totp.js';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'assets', 'screenshots');
 const HEADERS = { 'X-KinShip-Request': '1', Origin: BASE_URL };
@@ -56,6 +57,8 @@ test.beforeAll(async ({ browser }) => {
     },
   });
   expect(setup.status()).toBe(201);
+  // A SuperAdmin enrols in two-step sign-in straight after setup, once the api asks for it (step 55).
+  await finishSignIn(page.request, 'marcus@hale.example', setup);
   const me = (await (await page.request.get('/api/auth/me')).json()) as { user: { personId: string } };
   ids['marcus'] = me.user.personId;
   await page.request.patch(`/api/people/${ids['marcus']}`, {

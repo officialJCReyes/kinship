@@ -56,6 +56,10 @@ logs="$work/logs.txt"
 : > "$logs"
 
 compose() { docker compose --project-name "$project" --project-directory "$work" "$@"; }
+# Signing in as the SuperAdmin on the build under test, with the two-step code when it asks for one (step 55). The release the
+# test starts from never asks, so the seeds' own sign-ins are unchanged.
+# shellcheck source=scripts/totp.sh
+. "$repo/scripts/totp.sh"
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf '\nFAILED: %s\n' "$*" >&2; compose logs --no-color --tail 80 >&2 || true; exit 1; }
 cleanup() {
@@ -236,7 +240,7 @@ else
   step "An image-only update (no file key): healthy, migrated, photos off, and the tree is still there"
   nokey_jar="$work/nokey-cookies.txt"
   rm -f "$nokey_jar"
-  expect 200 "$(login_status "$admin_email" "$admin_password" -c "$nokey_jar")" "the admin signing in to the upgraded build without a file key"
+  expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$nokey_jar")" "the admin signing in to the upgraded build without a file key"
   expect key_missing "$(curl -s -b "$nokey_jar" "${base}/api/admin/files" | json "['state']")" "the photo state without a key"
   expect 200 "$(curl -s -o /dev/null -w '%{http_code}' -b "$nokey_jar" "${base}/api/people")" "the people list without a key"
   expect "$(echo "$before_counts" | cut -d' ' -f1)" "$(sql 'select count(*) from people')" "people without a key"
@@ -266,14 +270,14 @@ step "Everyone can still sign in, with the same passwords, and the roles are wha
 for who in admin member user; do
   eval "mail=\$${who}_email; pass=\$${who}_password"
   rm -f "$jar"
-  expect 200 "$(login_status "$mail" "$pass" -c "$jar")" "sign-in of the ${who}"
+  expect 200 "$(kinship_sign_in "$mail" "$pass" "$jar")" "sign-in of the ${who}"
   me="$(curl -s -b "$jar" "${base}/api/auth/me")"
   role="$(echo "$me" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("user", {}).get("role", "?"))')"
   [ "$role" != "?" ] || fail "GET /api/auth/me for the ${who} answered: $me"
   case "$who" in admin) expect superadmin "$role" "role of the admin" ;; member) expect member "$role" "role of the member" ;; user) expect user "$role" "role of the user" ;; esac
 done
 rm -f "$jar"
-expect 200 "$(login_status "$admin_email" "$admin_password" -c "$jar")" "sign-in of the admin"
+expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$jar")" "sign-in of the admin"
 
 step "Photos after the upgrade: the key and the files folder are in place, and a missing key does not stop KinShip"
 files_json="$(curl -s -b "$jar" "${base}/api/admin/files")"
@@ -335,6 +339,7 @@ expect "$((SEED_PHOTOS + 1))" "$(echo "$(curl -s -b "$jar" "${base}/api/admin/fi
 # A backup now carries the photo, and its test reads it back with the key.
 with_files="$(compose exec -T api kinship backup 2>&1 | sed -n 's/^Backup written: \([^ ]*\) .*/\1/p' | head -1)"
 echo "backup with photos: ${with_files}"
+totp_state_save "${with_files}"
 [ -f "$work/data/backups/${with_files}" ] || fail "the backup with photos is not in the backups folder (${with_files})"
 verify_out="$(compose exec -T api kinship backup-verify "${with_files}" --full 2>&1)" || fail "kinship backup-verify --full failed for ${with_files}: ${verify_out}"
 echo "$verify_out" | tail -4
@@ -413,7 +418,7 @@ compose exec -T db psql -U upgrade_tmp -d postgres -At -v ON_ERROR_STOP=1 -c 'dr
 set_env DB_OWNER_USER kinship_owner
 compose up -d --wait --wait-timeout 300 || fail "the stack did not start with the owner role renamed"
 rm -f "$jar"
-expect 200 "$(login_status "$admin_email" "$admin_password" -c "$jar")" "sign-in with the owner role renamed"
+expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$jar")" "sign-in with the owner role renamed"
 eleanor_id="$(sql "select person_id from users where email = '$member_email'")"
 api_patch "/api/people/${eleanor_id}" '{"deceased":true}' >/dev/null
 expect "widowed" "$(sql "select status from unions where id = '$union_marcus'")" "the Widowed trigger with the owner role renamed"
@@ -437,7 +442,7 @@ if [ -n "$safety" ]; then
   expect "$before_digest" "$(digest)" "the fingerprint of the data after the restore"
   assert_seed_after_upgrade
   rm -f "$jar"
-  expect 200 "$(login_status "$admin_email" "$admin_password" -c "$jar")" "sign-in after the restore"
+  expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$jar")" "sign-in after the restore"
   expect 200 "$(login_status "$member_email" "$member_password")" "member sign-in after the restore"
   [ "$(sql "select count(*) from upgrade_log where event = 'restore'")" -ge 1 ] || fail "no restore row in the upgrade log"
 fi
@@ -453,7 +458,9 @@ echo "$restore_out" | tail -6
 echo "$restore_out" >> "$logs"
 compose up -d --wait --wait-timeout 600 || fail "the stack restored from a backup with photos did not become healthy"
 rm -f "$jar"
-expect 200 "$(login_status "$admin_email" "$admin_password" -c "$jar")" "sign-in after restoring the backup with photos"
+# The backup brings back the two-step secret it was made with (the safety copy above may have asked for a new enrolment).
+totp_state_load "${with_files}"
+expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$jar")" "sign-in after restoring the backup with photos"
 expect "$((SEED_PHOTOS + 1))" "$(curl -s -b "$jar" "${base}/api/admin/files" | json "['photos']")" "photos after the restore"
 expect ready "$(curl -s -b "$jar" "${base}/api/admin/files" | json "['state']")" "the photo state after the restore"
 expect 0 "$(curl -s -b "$jar" "${base}/api/admin/mail" | json "['queued']")" "queued email after the restore"
@@ -466,5 +473,6 @@ step "No secret appears in any log"
 save_logs
 leaked="$(grep -F -e "$admin_password" -e "$member_password" -e "$user_password" -e "$owner_password" -e "$app_password" -e "$backup_passphrase" -e "$file_key" "$logs" || true)"
 [ -z "$leaked" ] || fail "a secret appears in the logs"
+totp_leak_check <"$logs" || fail "a two-step secret or recovery code appears in the logs"
 
 printf '\nUPGRADE TEST PASSED (%s -> %s)\n' "$previous_tag" "$current_version"
