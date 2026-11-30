@@ -249,6 +249,23 @@ docker compose exec -it api kinship set-password you@example.com
 
 For a script, pipe the password in: `printf '%s' "$NEW_PASSWORD" | docker compose exec -T api kinship set-password you@example.com --password-stdin`. This command exists only inside the container and cannot be reached over HTTP.
 
+A new password does not turn off two-step sign-in: a SuperAdmin still needs the code (below).
+
+## Two-step sign-in for SuperAdmins
+
+Every SuperAdmin signs in with their password **and** a 6-digit code from an authenticator app on their phone (for example Aegis, 2FAS, Google Authenticator or Microsoft Authenticator). Other roles sign in with their password only. There is no setting to turn it off.
+
+- **Setting it up.** The first time a SuperAdmin signs in (at the end of the first-run setup, after the upgrade to 0.4.0, or after being made a SuperAdmin) KinShip shows a QR code to scan (or a key to type into the app), asks for the first code, and then shows **ten recovery codes, once**. Copy or download them and keep them apart from the phone. Until a SuperAdmin has done this, **their password alone reaches that setup page**, so do it straight away. **Admin → Users** shows SuperAdmins who have not set it up yet.
+- **Signing in.** After the password, enter the code the app shows. A code works once; a phone up to 30 seconds off is fine. After 5 wrong codes from one network address (15 minutes) or 10 for the account (an hour) the code step waits.
+- **Lost phone, with a recovery code.** On the code step choose **Use a recovery code**. Each works once; the page says how many are left.
+- **Lost phone and no recovery code.** Whoever runs the server turns two-step sign-in off for that account; it deletes the authenticator, the recovery codes and every session, and the next sign-in sets up a new authenticator. Sign in and set it up at once:
+
+```sh
+docker compose exec api kinship reset-totp you@example.com
+```
+
+The secret each authenticator app uses is stored in the database (not in `.env`): KinShip's own backups are encrypted with your backup passphrase, but a database dump you make by hand holds it in the clear, so protect such a dump like your `.env`. A restore brings the authenticators back; a backup from before 0.4.0 brings its SuperAdmins back without one, and they set it up again.
+
 ## Updating
 
 **Admin → Updates** (SuperAdmin only) tells you when a new version exists, and **What's changing** shows what it brings. Read it, and [UPGRADE.md](UPGRADE.md), first. **Back up before every update** (Admin → Backups → Back up now, then copy it off the server). When a release changes the database or breaks something, the notice hides the steps until you have a backup from the last 24 hours.

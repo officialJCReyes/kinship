@@ -18,7 +18,7 @@ KinShip is a self-hosted family tree app. Public repo `officialJCReyes/kinship`,
 - Compose files are named `compose.yml` / `compose.dev.yml` / `compose.demo.yml`, never docker-compose.yml.
 - Postgres row-level security: app connects as a NON-owner role, a separate owner role runs migrations. Set the signed-in user per request/transaction. Migrations are forward-only, hand-written SQL, expand-then-contract. Never `db push`.
 - Every UI string is a translation key (English only at launch).
-- Files are encrypted by the app before storage; secrets only in `.env` or `*_FILE` Docker secrets, never in the database.
+- Files are encrypted by the app before storage; secrets only in `.env` or `*_FILE` Docker secrets, never in the database. One exception: the SuperAdmins' TOTP secrets (ADR 0043, "The secret is stored in the database").
 - The update check is an in-app toggle stored in the DB, never an env var. No update email.
 - Public repo: never commit real names, photos, GEDCOM files, dumps or `.env`. Test/demo data is the fictional Hale family only. Dependencies must be AGPL-compatible (check in CI). Add `SPDX-License-Identifier: AGPL-3.0-or-later` headers.
 - Conventional Commits (`feat:`, `fix:`, `feat!:`). Releases: manual up to and including 0.2.0; from the release after 0.2.0 release-please opens the release pull request for a stable release and JC tags it (ADR 0017); a release candidate is prepared by hand in a `chore(release): prepare x.y.z-rc.N` pull request and leaves the release-please manifest at the last stable version. Only the newest release is supported.
