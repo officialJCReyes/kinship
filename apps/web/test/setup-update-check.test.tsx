@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The "Check for new versions" switch on the Review step: on by default, applied only after the account exists.
+// The "Check for new versions" switch on the Review step: on by default, and sent in the one setup request.
+//
+// It used to be a second call after setup (PATCH /api/admin/updates/settings). These tests mocked that call as a success, so
+// they passed while the real server refused it: since step 55 setup ends half-signed-in, and that cookie reaches nothing but
+// enrolment. A mock cannot know the server's session rules, so the guard is at two other levels: the API test
+// (apps/api/test/setup-check-updates.test.ts) shows the setup cookie cannot reach that call, and e2e 01 turns the switch off in
+// the real wizard and reads the setting back. Here: the choice travels in POST /api/setup, and nothing else is sent.
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { calls } from './helpers.js';
@@ -35,26 +41,35 @@ describe('Review: Check for new versions', () => {
     ).toBeGreaterThan(0);
   });
 
-  it('sends nothing about updates when it is left on', async () => {
-    const fetchMock = await toReview();
+  /** The body of the one POST /api/setup, and every request made from the click on "Create my tree" on. */
+  const afterCreate = async (fetchMock: Parameters<typeof calls>[0]) => {
+    const before = calls(fetchMock).length;
     create();
     await waitFor(() => expect(calls(fetchMock)).toContain('POST /api/setup'));
     await waitFor(() => expect(document.body.textContent).not.toMatch(/Check your tree/));
-    expect(found(fetchMock, SETTINGS)).toEqual([]);
     const call = fetchMock.mock.calls.find(([url]) => url === '/api/setup');
-    expect(JSON.parse(String(call?.[1]?.body))).not.toHaveProperty('checkUpdates');
+    return {
+      body: JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>,
+      sent: calls(fetchMock).slice(before),
+    };
+  };
+
+  it('sends checkUpdates: true in the setup request when it is left on, and no other request', async () => {
+    const fetchMock = await toReview();
+    const { body, sent } = await afterCreate(fetchMock);
+    expect(body.checkUpdates).toBe(true);
+    expect(sent.filter((c) => !c.startsWith('GET '))).toEqual(['POST /api/setup']);
+    expect(found(fetchMock, SETTINGS)).toEqual([]);
   });
 
-  it('turns the check off with the existing settings call, only after the account is created', async () => {
-    const fetchMock = await toReview({ [SETTINGS]: { status: 200, body: { check: false } } });
+  it('sends checkUpdates: false in the setup request when turned off, and never the settings call', async () => {
+    const fetchMock = await toReview();
     fireEvent.click(box());
     expect(box().checked).toBe(false);
-    create();
-    await waitFor(() => expect(found(fetchMock, SETTINGS)).toHaveLength(1));
-    const all = calls(fetchMock);
-    expect(all.indexOf('POST /api/setup')).toBeLessThan(all.indexOf(SETTINGS));
-    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ check: false });
+    const { body, sent } = await afterCreate(fetchMock);
+    expect(body.checkUpdates).toBe(false);
+    expect(sent.filter((c) => !c.startsWith('GET '))).toEqual(['POST /api/setup']);
+    expect(found(fetchMock, SETTINGS)).toEqual([]);
   });
 
   it('keeps the choice when going back to another step and returning', async () => {
@@ -65,18 +80,5 @@ describe('Review: Check for new versions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Skip this step' }));
     await screen.findByRole('heading', { name: 'Check your tree' });
     expect(box().checked).toBe(false);
-  });
-
-  it('shows the error on the finish screen and says the check is still on, when the call fails', async () => {
-    const fetchMock = await toReview({ [SETTINGS]: { status: 500, body: { error: 'internal_error' } } });
-    fireEvent.click(box());
-    create();
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toMatch(/Your tree was created, but the update check setting could not be saved/);
-    expect(alert.textContent).toMatch(/The check is still on/);
-    expect(found(fetchMock, SETTINGS)).toHaveLength(1);
-    // Not hidden: the person carries on from here.
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to my tree' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Continue to my tree' })).toBeNull());
   });
 });

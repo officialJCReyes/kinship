@@ -5,6 +5,7 @@
 import { createAccount } from '../support/accounts.js';
 import { ADMIN, password, uniq } from '../support/data.js';
 import { expect, test } from '../support/fixtures.js';
+import { dbExec } from '../support/stack.js';
 import { codeFor, rememberRecoveryCodes, rememberSecret, takeRecoveryCode } from '../support/totp.js';
 
 test.describe.configure({ mode: 'serial' });
@@ -99,9 +100,11 @@ test('setup creates the Hale family at the end; then sign out, sign in and see t
   await expect(page.getByText('Elena Ruiz, your mother')).toBeVisible();
   await expect(page.getByText('Leo Hale, your son')).toBeVisible();
   await expect(page.getByText('5 people on the tree')).toBeVisible();
-  // The update-check switch replaces the old paragraph; it starts on and is left on.
+  // The update-check switch replaces the old paragraph; it starts on. Turned off here: it is sent with the setup request
+  // itself (a second call after setup needs a full session, which setup does not give), and checked below.
   await expect(page.getByRole('checkbox', { name: 'Check for new versions' })).toBeChecked();
   await expect(page.getByText('Update notices.')).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'Check for new versions' }).uncheck();
   await page.getByRole('button', { name: 'Create my tree' }).click();
 
   // The first account is a SuperAdmin: the wizard ends on setting up two-step sign-in (step 55), through the real API.
@@ -167,6 +170,18 @@ test('setup creates the Hale family at the end; then sign out, sign in and see t
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'My profile' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Account menu' }).click();
   await expect(page.getByRole('menuitem', { name: 'My profile' })).toBeVisible();
+});
+
+test('the wizard saved its update-check choice with the account', async ({ adminApi }) => {
+  // The stack starts with the check already off (support/stack.ts), written by nobody. The wizard's own write is the one
+  // made by the new account: read the setting through the real API, and who wrote it from the database.
+  const status = await adminApi.get('/api/admin/updates');
+  expect(status.status()).toBe(200);
+  expect(((await status.json()) as { settings: { check: boolean } }).settings.check).toBe(false);
+  const writer = dbExec(
+    "select u.email from app_settings s join users u on u.id = s.updated_by where s.key = 'updates.check'",
+  );
+  expect(writer).toBe(ADMIN.email.toLowerCase());
 });
 
 test('an account that is not linked to a person has no profile to open', async ({ page, adminApi }) => {

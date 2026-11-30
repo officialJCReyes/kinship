@@ -321,6 +321,8 @@ export function buildSetupRequest(state: WizardState): SetupRequest {
     password: state.password,
     treeName: treeNameOf(state).trim(),
     settings: { colorScheme: state.colorScheme },
+    // Saved with the account in the same request (a second call would need a full session, which setup does not give).
+    checkUpdates: state.checkUpdates,
     family: {
       you: {
         givenName: you.given.trim(),

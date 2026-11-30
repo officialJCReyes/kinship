@@ -522,6 +522,7 @@ describe('Review shows the whole family in words', () => {
       password: GOOD,
       treeName: 'Hale Family',
       settings: { colorScheme: 'forest' },
+      checkUpdates: true,
       family: {
         you: {
           givenName: 'Marcus',
