@@ -13,6 +13,7 @@ import {
   login,
   post,
   sessionCookie,
+  signedInAccount,
 } from './helpers/app.js';
 import type { TestApp } from './helpers/app.js';
 
@@ -56,7 +57,9 @@ describe('POST /api/auth/login', () => {
     const t = await withUser();
     const response = await login(t.app, 'marcus@example.com');
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
+    // A SuperAdmin: the password alone gives a half-signed-in session (step 55); login() above skipped the code step.
+    expect(response.json()).toEqual({ next: 'enrol' });
+    expect(await signedInAccount(t.app, response)).toEqual({
       user: {
         id: t.userId,
         email: 'marcus@example.com',
@@ -85,8 +88,10 @@ describe('POST /api/auth/login', () => {
     expect(cookie?.secure).toBeFalsy();
     expect(cookie?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const expires = cookie?.expires ? new Date(cookie.expires).getTime() : 0;
-    expect(expires - Date.now()).toBeGreaterThan(3500 * 1000); // about the 1 hour idle time of this test app
-    expect(expires - Date.now()).toBeLessThan(3700 * 1000);
+    // A SuperAdmin's cookie after the password is the half-signed-in one: 10 minutes, whatever the idle time (step 55).
+    // The full session's cookie (the idle time) comes with the code: totp-routes.test.ts.
+    expect(expires - Date.now()).toBeGreaterThan(590 * 1000);
+    expect(expires - Date.now()).toBeLessThan(610 * 1000);
   });
 
   it('ignores the case and spaces of the email', async () => {

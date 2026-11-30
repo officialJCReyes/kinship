@@ -7,7 +7,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createScheduler } from '../src/backup/scheduler.js';
 import type { Scheduler } from '../src/backup/scheduler.js';
-import { CSRF, PASSWORD, createTestApp } from './helpers/app.js';
+import { CSRF, PASSWORD, createTestApp, skipTwoStep } from './helpers/app.js';
 import type { TestApp } from './helpers/app.js';
 import { ACCOUNTS, buildFamily, signInAll } from './helpers/family.js';
 import type { Family, Who } from './helpers/family.js';
@@ -257,6 +257,7 @@ describe('downloading', () => {
       headers: CSRF,
       payload: { email: family.account.superadmin.email, password: PASSWORD },
     });
+    await skipTwoStep(t.app, res);
     return String(res.headers['set-cookie']).split(';')[0] ?? '';
   };
   const send = (cookie: string, method: 'GET' | 'POST', url: string, payload?: unknown) =>

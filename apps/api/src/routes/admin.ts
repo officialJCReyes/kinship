@@ -29,6 +29,7 @@ import type {
   Role,
 } from '@kinship/shared';
 import type { FastifyInstance } from 'fastify';
+import { sql } from 'kysely';
 import {
   changeAccountRole,
   createInvitation,
@@ -303,7 +304,13 @@ export function registerAdminRoutes(app: FastifyInstance, limit: RouteLimit, flo
           canDelete: false,
           lastSuperAdmin: false,
         }));
-      return { accounts: [...accounts, ...invitations] };
+      if (actor.role !== 'superadmin') return { accounts: [...accounts, ...invitations] };
+      const without = await sql<{ display_name: string }>`
+        select display_name from kinship_auth.superadmins_without_totp()`.execute(trx);
+      return {
+        accounts: [...accounts, ...invitations],
+        superAdminsWithoutTwoStep: without.rows.map((row) => row.display_name),
+      };
     });
   });
 

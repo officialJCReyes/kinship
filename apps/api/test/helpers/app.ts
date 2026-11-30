@@ -28,6 +28,14 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
+/** The owner connection of each test app, for login() below. */
+const owners = new WeakMap<FastifyInstance, UntypedDb>();
+
+/** For a test that builds its own app: lets login() and skipTwoStep() reach its database as the owner. */
+export function registerOwner(app: FastifyInstance, owner: UntypedDb): void {
+  owners.set(app, owner);
+}
+
 /** A migrated database with an app role, and the API built on top of it. */
 export async function createTestApp(
   overrides: Partial<AppOptions> = {},
@@ -54,6 +62,7 @@ export async function createTestApp(
   });
   beforeReady?.(app);
   await app.ready();
+  owners.set(app, test.owner);
   return {
     test,
     app,
@@ -98,7 +107,50 @@ export function post(app: FastifyInstance, url: string, payload: unknown, header
   return app.inject({ method: 'POST', url, payload: payload as object, headers: { ...CSRF, ...headers } });
 }
 
+/**
+ * Signs in with the password. A SuperAdmin's answer is { next: 'totp' | 'enrol' } with a half-signed-in cookie (step 55); for
+ * the many tests that are about something else, this turns that session into a full one directly in the database (the same
+ * cookie, now signed in, and the sign-in time recorded), and the answer stays { next }. The two-step routes themselves are
+ * tested through the API in totp*.test.ts; use loginPending() there to keep the session half-signed-in.
+ */
 export async function login(
+  app: FastifyInstance,
+  email: string,
+  password = PASSWORD,
+  headers: Record<string, string> = {},
+) {
+  const response = await loginPending(app, email, password, headers);
+  await skipTwoStep(app, response);
+  return response;
+}
+
+/**
+ * Tests about something else: when `response` (to the password, setup or a link) is { next } with a half-signed-in cookie,
+ * turns that session into a full one in the database (the same cookie). Returns whether there was a step to skip.
+ */
+export async function skipTwoStep(app: FastifyInstance, response: LightMyRequestResponse): Promise<boolean> {
+  const cookie = sessionCookie(response);
+  const ok = response.statusCode === 200 || response.statusCode === 201;
+  const body = ok ? (response.json() as { next?: string }) : {};
+  const owner = owners.get(app);
+  if (!cookie || !body.next || !owner) return false;
+  await sql`
+    with s as (
+      update sessions set stage = 'full', expires_at = now() + interval '1 hour', absolute_expires_at = now() + interval '1 day'
+       where token_hash = encode(sha256(convert_to(${cookie.value}, 'UTF8')), 'hex') returning user_id
+    ) update users set last_sign_in_at = now() where id in (select user_id from s)`.execute(owner);
+  return true;
+}
+
+/** The account a sign-in answer stands for: its body, or (after skipping the two-step part) GET /api/auth/me with its cookie. */
+export async function signedInAccount(app: FastifyInstance, response: LightMyRequestResponse): Promise<unknown> {
+  if (!(await skipTwoStep(app, response))) return response.json();
+  const me = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: cookieHeader(response) } });
+  return me.json();
+}
+
+/** Signs in with the password only: a SuperAdmin's session stays half-signed-in (waiting for the code or enrolment). */
+export async function loginPending(
   app: FastifyInstance,
   email: string,
   password = PASSWORD,

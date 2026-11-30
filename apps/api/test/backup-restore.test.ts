@@ -645,6 +645,77 @@ describe('email (0026, ADR 0041)', () => {
   }, 150_000);
 });
 
+describe('two-step sign-in (0029, ADR 0043)', () => {
+  const totpRows = async (owner: UntypedDb) =>
+    (
+      await sql<{ user_id: string; secret: string | null; last_step: string | null }>`
+        select user_id, secret, last_step from user_totp order by user_id`.execute(owner)
+    ).rows;
+
+  it('a backup from before two-step sign-in (schema 28) restores, and its SuperAdmins enrol again', async () => {
+    const older = await tempMigrationsDir(true);
+    cleanups.push(() => older.remove());
+    await removeMigrationsFrom(older.dir, 29);
+    const l = await live({ migrationsDir: older.dir });
+    const made = await createBackup(l.ctx, { kind: 'manual' });
+    expect(made.manifest.schema).toBe(28);
+    expect(made.manifest.tables['user_totp']).toBeUndefined();
+
+    const newImage: BackupContext = { ...l.ctx, config: { ...l.ctx.config, migrationsDir: realMigrationsDir } };
+    const report = await restoreBackup(newImage, made.path, hooks());
+    expect(report.migrationsApplied).toEqual(migrationsAfter(28));
+    expect(report.migrationsApplied[0]).toBe('0029_two_step_sign_in');
+    expect(await totpRows(l.test.owner)).toEqual([]);
+    const stage = await sql<{ stage: string }>`
+      select kinship_auth.stage_for(${l.family.account.superadmin.id}::uuid) as stage`.execute(l.test.owner);
+    expect(stage.rows).toEqual([{ stage: 'enrol' }]);
+  }, 150_000);
+
+  it('a backup with an authenticator brings back its secret, its last step and the recovery codes, on a new install', async () => {
+    const l = await live();
+    const superId = l.family.account.superadmin.id;
+    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    await sql`insert into user_totp (user_id, secret, confirmed_at, last_step) values (${superId}, ${secret}, now(), 59000000)`.execute(
+      l.test.owner,
+    );
+    await sql`insert into user_recovery_codes (user_id, lookup, code_hash) values (${superId}, 'ABCD', '$argon2id$v=19$x')`.execute(
+      l.test.owner,
+    );
+    const made = await createBackup(l.ctx, { kind: 'manual' });
+    expect(made.manifest.tables['user_totp']?.rows).toBe(1);
+    expect(made.manifest.tables['user_recovery_codes']?.rows).toBe(1);
+    // The archive is encrypted with the backup passphrase: the secret is not readable in the file.
+    expect(readFileSync(made.path).includes(Buffer.from(secret))).toBe(false);
+
+    // Another install: an empty database, and no FILE_ENCRYPTION_KEY anywhere (the secret does not depend on it).
+    const admin = createDb<AnySchema>(
+      { host: l.test.config.host, port: l.test.config.port, name: 'postgres' },
+      l.test.config.ownerUser,
+      l.test.config.ownerPassword,
+      1,
+    );
+    const fresh = `kinship_totp_${Math.random().toString(16).slice(2, 10)}`;
+    cleanups.push(async () => {
+      await sql`drop database if exists ${sql.id(fresh)} with (force)`.execute(admin);
+      await admin.destroy();
+    });
+    await sql`create database ${sql.id(fresh)}`.execute(admin);
+    const newConfig = {
+      ...l.ctx.config,
+      db: { ...l.ctx.config.db, name: fresh },
+      files: { ...l.ctx.config.files, key: undefined },
+    };
+    const report = await restoreBackup({ ...l.ctx, config: newConfig }, made.path, hooks());
+    expect(report.cancelled).toBe(false);
+    const owner = createDb<AnySchema>(newConfig.db, newConfig.db.ownerUser, newConfig.db.ownerPassword, 1);
+    cleanups.push(() => owner.destroy());
+    expect(await totpRows(owner)).toEqual([{ user_id: superId, secret, last_step: '59000000' }]);
+    expect((await sql`select lookup from user_recovery_codes`.execute(owner)).rows).toEqual([{ lookup: 'ABCD' }]);
+    const stage = await sql<{ stage: string }>`select kinship_auth.stage_for(${superId}::uuid) as stage`.execute(owner);
+    expect(stage.rows).toEqual([{ stage: 'totp' }]);
+  }, 150_000);
+});
+
 describe('the restore command line', () => {
   const output = (config: BackupContext['config'], tools: Tools, ask?: string | null) => {
     const out: string[] = [];

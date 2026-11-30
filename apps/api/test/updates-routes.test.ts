@@ -10,7 +10,7 @@ import type { Transport } from '../src/updates/checker.js';
 import { parseUpgradeNotes } from '../src/updates/docs.js';
 import { readSafetyCopySetting } from '../src/backup/settings.js';
 import { readVersion } from '../src/version.js';
-import { CSRF, createTestApp } from './helpers/app.js';
+import { CSRF, createTestApp, skipTwoStep } from './helpers/app.js';
 import type { TestApp } from './helpers/app.js';
 import { buildFamily, signInAll } from './helpers/family.js';
 import type { Family, Who } from './helpers/family.js';
@@ -137,6 +137,7 @@ beforeAll(async () => {
       headers: CSRF,
       payload: { email: f.account[who].email, password: 'correct horse battery staple' },
     });
+    await skipTwoStep(t.app, response);
     cookies[who] = `kinship_session=${response.cookies[0]?.value ?? ''}`;
   }
 }, 60_000);

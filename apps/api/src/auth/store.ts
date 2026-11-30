@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { AuthUser, Role, UserSettings } from '@kinship/shared';
+import type { AuthUser, Role, SessionStage, UserSettings } from '@kinship/shared';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
 import type { Database } from '../db.js';
@@ -36,6 +36,8 @@ export interface ResolvedSession {
   user: SessionUser;
   expiresAt: Date;
   renewed: boolean;
+  /** full: signed in. totp or enrol: a SuperAdmin's half-signed-in session (migration 0029), which gets no user. */
+  stage: SessionStage;
 }
 
 /** SQLSTATEs raised by kinship_auth.complete_setup. */
@@ -118,16 +120,20 @@ export async function updatePasswordHash(db: Kysely<Database>, userId: string, p
   await sql`select kinship_auth.update_password_hash(${userId}, ${passwordHash})`.execute(db);
 }
 
+/**
+ * Starts a session. The database decides its stage (migration 0029): a SuperAdmin's session starts waiting for a code, or for
+ * an authenticator to be set up, whatever started it (password, setup, an invitation or a set-password link).
+ */
 export async function createSession(
   db: Kysely<Database>,
   input: { userId: string; tokenHash: string; idleSeconds: number; maxSeconds: number },
-): Promise<Date> {
-  const result = await sql<{ expires_at: Date }>`
-    select expires_at from kinship_auth.create_session(
+): Promise<{ expiresAt: Date; stage: SessionStage }> {
+  const result = await sql<{ expires_at: Date; stage: SessionStage }>`
+    select expires_at, stage from kinship_auth.create_session(
       ${input.userId}, ${input.tokenHash}, ${input.idleSeconds}, ${input.maxSeconds})`.execute(db);
   const row = result.rows[0];
   if (!row) throw new Error('create_session returned nothing');
-  return row.expires_at;
+  return { expiresAt: row.expires_at, stage: row.stage };
 }
 
 export async function resolveSession(
@@ -142,6 +148,7 @@ export async function resolveSession(
     role: Role;
     expires_at: Date;
     renewed: boolean;
+    stage: SessionStage;
   }>`select * from kinship_auth.resolve_session(${tokenHash}, ${idleSeconds})`.execute(db);
   const row = result.rows[0];
   if (!row) return undefined;
@@ -149,6 +156,7 @@ export async function resolveSession(
     user: { id: row.user_id, email: row.email, displayName: row.display_name, role: row.role },
     expiresAt: row.expires_at,
     renewed: row.renewed,
+    stage: row.stage,
   };
 }
 

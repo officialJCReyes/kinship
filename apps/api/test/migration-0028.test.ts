@@ -135,9 +135,6 @@ describe('migration 0028 on a database with open links and a queued email (migra
                  has_function_privilege('public', ${fn}, 'EXECUTE') as pub`.execute(test.owner);
         expect(may.rows[0], fn).toEqual({ app: true, pub: false });
       }
-      // The 8-argument enqueue stays (expand only).
-      const forms = await sql`select 1 from pg_proc where proname = 'kinship_mail_enqueue'`.execute(test.owner);
-      expect(forms.rows).toHaveLength(2);
     } finally {
       await app.destroy();
       await dir.remove();

@@ -11,6 +11,7 @@ import { csrfCheck } from './auth/csrf.js';
 import { FailureLimiter } from './auth/limiter.js';
 import { resolveSession } from './auth/store.js';
 import type { SessionUser } from './auth/store.js';
+import type { PendingStage } from './auth/totp.js';
 import { hashToken } from './auth/tokens.js';
 import type { TrustProxy } from './config.js';
 import type { Database } from './db.js';
@@ -20,6 +21,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes, SESSION_COOKIE, setSessionCookie } from './routes/auth.js';
 import { registerLabelRoutes } from './routes/labels.js';
 import { registerLinkRoutes } from './routes/links.js';
+import { registerTotpRoutes } from './routes/totp.js';
 import { registerPeopleRoutes } from './routes/people.js';
 import { sleep } from './routes/shared.js';
 import type { ResetRequestHooks, RouteLimit } from './routes/shared.js';
@@ -46,8 +48,14 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** The signed-in person, or null. Unauthenticated requests have no user. */
     user: SessionUser | null;
-    /** Hash of this request's session token (for sign-out), or null. */
+    /** Hash of this request's session token (for sign-out), or null. Set for a full session only. */
     sessionTokenHash: string | null;
+    /**
+     * A SuperAdmin's half-signed-in session (step 55, ADR 0043): the password was right, the code (`totp`) or the setup of an
+     * authenticator (`enrol`) is still to come. It gives no user, so every route that needs one refuses it; only the code and
+     * enrolment routes, sign-out and GET /api/auth/me read this.
+     */
+    pending: { userId: string; stage: PendingStage; tokenHash: string } | null;
     /** Runs `fn` in a transaction with the signed-in user set for row-level security. */
     withTransaction<T>(fn: (trx: Transaction<Database>) => Promise<T>): Promise<T>;
   }
@@ -135,6 +143,14 @@ export interface Limiters {
   resetEmail: FailureLimiter;
   resetIp: FailureLimiter;
   resetGlobal: FailureLimiter;
+  /**
+   * Wrong two-step codes (6 digits or a recovery code, step 55, ADR 0043). Both block: per address and account (5 in 15
+   * minutes) and per account (10 an hour). The code step needs the password first, so there is nothing to enumerate.
+   */
+  totpPair: FailureLimiter;
+  totpAccount: FailureLimiter;
+  /** Wrong first codes while setting up an authenticator, per session (5 in 15 minutes): blocks that session only. */
+  enrolSession: FailureLimiter;
 }
 
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
@@ -184,6 +200,9 @@ export function createLimiters(now?: () => number): Limiters {
     resetEmail: new FailureLimiter({ maxFailures: 3, windowMs: ONE_HOUR, maxKeys: RESET_KEYS, ...clock }),
     resetIp: new FailureLimiter({ maxFailures: 10, windowMs: FIFTEEN_MINUTES, maxKeys: RESET_KEYS, ...clock }),
     resetGlobal: new FailureLimiter({ maxFailures: 100, windowMs: ONE_HOUR, ...clock }),
+    totpPair: new FailureLimiter({ maxFailures: 5, windowMs: FIFTEEN_MINUTES, maxKeys: PAIR_KEYS, ...clock }),
+    totpAccount: new FailureLimiter({ maxFailures: 10, windowMs: ONE_HOUR, ...clock }),
+    enrolSession: new FailureLimiter({ maxFailures: 5, windowMs: FIFTEEN_MINUTES, ...clock }),
   };
 }
 
@@ -230,6 +249,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.decorateRequest('user', null);
   app.decorateRequest('sessionTokenHash', null);
+  app.decorateRequest('pending', null);
   app.decorateRequest('withTransaction', function withTransaction<
     T,
   >(this: FastifyRequest, fn: (trx: Transaction<Database>) => Promise<T>) {
@@ -279,7 +299,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
   // 1. State-changing requests need the CSRF header and a matching Origin.
   app.addHook('onRequest', csrfCheck);
 
-  // 2. Who is this? A valid session cookie gives a user; anything else gives none.
+  // 2. Who is this? A valid full session gives a user; a half-signed-in one (a SuperAdmin before the code) gives only
+  // request.pending; anything else gives nothing.
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     const token = request.cookies[SESSION_COOKIE];
     if (!token) return;
@@ -287,6 +308,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const resolved = await resolveSession(db, tokenHash, sessions.idleSeconds);
     if (!resolved) {
       void reply.clearCookie(SESSION_COOKIE, { path: '/' });
+      return;
+    }
+    if (resolved.stage !== 'full') {
+      request.pending = { userId: resolved.user.id, stage: resolved.stage, tokenHash };
       return;
     }
     request.user = resolved.user;
@@ -373,6 +398,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
   void app.register(async (routes) => {
     registerSetupRoutes(routes, deps);
     registerAuthRoutes(routes, deps);
+  });
+  // Own scope: the two-step routes are never cached.
+  void app.register(async (routes) => {
+    registerTotpRoutes(routes, { ...deps, now: options.now ?? Date.now });
   });
   // Own scope: the links routes set their own hooks (never cached).
   void app.register(async (routes) => {

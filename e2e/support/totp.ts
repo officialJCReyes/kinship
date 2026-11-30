@@ -46,6 +46,22 @@ export function rememberSecret(email: string, secret: string, recoveryCodes: str
   writeState(email, { secret, lastStep: null, recoveryCodes });
 }
 
+/** Keeps the recovery codes the enrolment page showed, without touching the secret or the last step used. */
+export function rememberRecoveryCodes(email: string, recoveryCodes: string[]): void {
+  const state = readState(email);
+  if (!state) throw new Error(`totp: the run keeps no secret for ${email}`);
+  writeState(email, { ...state, recoveryCodes });
+}
+
+/** One of the kept recovery codes, removed from the list (each works once). */
+export function takeRecoveryCode(email: string): string {
+  const state = readState(email);
+  const code = state?.recoveryCodes[0];
+  if (!state || !code) throw new Error(`totp: the run keeps no unused recovery code for ${email}`);
+  writeState(email, { ...state, recoveryCodes: state.recoveryCodes.slice(1) });
+  return code;
+}
+
 /** The next code for an account whose secret the run keeps (waits when the rule says so). For typing into the code step. */
 export async function codeFor(email: string): Promise<string> {
   const state = readState(email);
