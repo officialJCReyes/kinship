@@ -13,7 +13,7 @@
 //   - errors are logged by class and OAuth error code only, never a response body or a token.
 import { createHash, randomBytes } from 'node:crypto';
 import * as client from 'openid-client';
-import type { OidcConfig } from '../config.js';
+import type { GroupRole, OidcConfig } from '../config.js';
 
 export type EnabledOidc = Extract<OidcConfig, { enabled: true }>;
 
@@ -138,6 +138,18 @@ export function readGroups(value: unknown): string[] {
   return [];
 }
 
+const GROUP_ROLES: readonly GroupRole[] = ['superadmin', 'familyadmin', 'member', 'user'];
+
+/**
+ * The roles the provider's groups give (step 56b): every role one of whose OIDC_GROUP_* names is among the groups, compared as
+ * exact, case-sensitive text. The database takes the highest and applies the SuperAdmin rule (kinship_auth.sso_role_for);
+ * an empty list means User.
+ */
+export function groupRolesFor(groups: readonly string[], map: Record<GroupRole, string[]>): GroupRole[] {
+  const sent = new Set(groups);
+  return GROUP_ROLES.filter((role) => map[role].some((name) => sent.has(name)));
+}
+
 export interface OidcServiceOptions {
   config: EnabledOidc;
   publicUrl: string;
@@ -154,6 +166,10 @@ export interface OidcServiceOptions {
 export interface OidcService {
   readonly providerName: string;
   readonly issuer: string;
+  /** Group mapping is on (at least one OIDC_GROUP_* is set): the groups set the role at every sign-in (step 56b). */
+  readonly mapping: boolean;
+  /** The roles these groups give (groupRolesFor with the configured names). */
+  rolesFor(groups: readonly string[]): GroupRole[];
   /** What to register at the provider: PUBLIC_URL + /api/auth/oidc/callback. */
   readonly redirectUri: string;
   /** Starts discovery in the background (at startup). */
@@ -222,6 +238,8 @@ export function createOidcService(options: OidcServiceOptions): OidcService {
   return {
     providerName: config.providerName,
     issuer: config.issuer,
+    mapping: config.mapping,
+    rolesFor: (groups) => groupRolesFor(groups, config.groups),
     redirectUri,
     warm() {
       discover().catch(() => undefined);

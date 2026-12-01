@@ -35,6 +35,13 @@ import {
   totpUri,
   useRecoveryCode,
 } from '../auth/totp.js';
+import {
+  sessionAuthMethod,
+  ssoAccountState,
+  ssoBeginTotpSetup,
+  ssoConfirmTotpSetup,
+  ssoPendingTotpSetup,
+} from '../auth/sso-store.js';
 import { readMe, requireUser, setSessionCookie } from './auth.js';
 import { passwordGuards, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
@@ -195,6 +202,89 @@ export function registerTotpRoutes(app: FastifyInstance, deps: RouteDeps & { now
       if (!expiresAt) return reply.code(400).send({ error: 'enrolment_not_started' });
       setSessionCookie(request, reply, fresh.token, expiresAt);
       const me = await readMe(db, pending.userId);
+      if (!me) return reply.code(401).send({ error: 'unauthenticated' });
+      return { recoveryCodes: codes.shown, me };
+    },
+  );
+
+  // --- Single sign-on (step 56b, ADR 0044): an authenticator set up from an SSO session -----------------------------------
+  // For the break glass: an SSO account that is a SuperAdmin, or whose groups at THIS sign-in say SuperAdmin, sets up its first
+  // authenticator after its local password. Neither is ever asked at an SSO sign-in; both are for the local sign-in after
+  // OIDC_ENABLED=false. Confirming makes the account a SuperAdmin at once when this session's groups say so (the database
+  // reads only this session's groups, never ones stored on the identity). Wrong codes are limited per session (5 in 15
+  // minutes), as at enrolment, and there is no switch to turn the limit off.
+
+  /** The signed-in SSO session, or the answer already sent. */
+  const ssoSession = async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = request.user;
+    const tokenHash = request.sessionTokenHash;
+    if (!user || !tokenHash) {
+      await reply.code(401).send({ error: 'unauthenticated' });
+      return null;
+    }
+    if ((await sessionAuthMethod(db, tokenHash)) !== 'oidc') {
+      await reply.code(403).send({ error: 'sso_session_required' });
+      return null;
+    }
+    return { user, tokenHash };
+  };
+
+  app.post(
+    '/api/auth/totp/setup',
+    {
+      config: { rateLimit: requestLimit },
+      onRequest: requireUser,
+      schema: { body: { type: 'object', additionalProperties: false, properties: {} } },
+    },
+    async (request, reply): Promise<TotpEnrolStart | undefined> => {
+      const who = await ssoSession(request, reply);
+      if (!who) return;
+      const state = await ssoAccountState(db, who.tokenHash);
+      if (!state) return reply.code(401).send({ error: 'unauthenticated' });
+      if (state.passwordHash === null) return reply.code(403).send({ error: 'local_password_required' });
+      const secret = newTotpSecret();
+      // Refused for an account that has an authenticator already (My settings → Set up a new authenticator replaces one), or
+      // that is not a SuperAdmin and whose groups do not say SuperAdmin.
+      if (!(await ssoBeginTotpSetup(db, who.tokenHash, secret))) return reply.code(403).send({ error: 'forbidden' });
+      return { secret, uri: totpUri(secret, who.user.email) };
+    },
+  );
+
+  app.post(
+    '/api/auth/totp/setup/confirm',
+    { config: { rateLimit: requestLimit }, onRequest: requireUser, schema: { body: codeBody } },
+    async (request, reply): Promise<TotpEnrolConfirmed | undefined> => {
+      const who = await ssoSession(request, reply);
+      if (!who) return;
+      const guards = new GuardSet([{ limiter: limiters.enrolSession, key: who.tokenHash }]);
+      const verdict = guards.check();
+      if (verdict.action === 'block') return tooMany(reply, verdict.retryAfterMs);
+
+      const setup = await ssoPendingTotpSetup(db, who.tokenHash);
+      if (!setup) return reply.code(400).send({ error: 'enrolment_not_started' });
+      const step = checkTotpCode(setup.secret, (request.body as TotpCodeRequest).code.trim(), now(), null);
+      if (step === null) return wrongCode(guards, reply);
+
+      const codes = await newRecoveryCodes();
+      const fresh = newToken();
+      const confirmed = await ssoConfirmTotpSetup(db, {
+        tokenHash: who.tokenHash,
+        pendingSecret: setup.secret,
+        step,
+        codes: codes.stored,
+        newTokenHash: fresh.tokenHash,
+        idleSeconds: sessions.idleSeconds,
+        maxSeconds: sessions.maxSeconds,
+      });
+      if (!confirmed) return reply.code(400).send({ error: 'enrolment_not_started' });
+      setSessionCookie(request, reply, fresh.token, confirmed.expiresAt);
+      if (confirmed.promoted) {
+        request.log.warn(
+          { event: 'superadmin_granted', account: who.user.id },
+          'single sign-on: a group made a SuperAdmin',
+        );
+      }
+      const me = await readMe(db, who.user.id);
       if (!me) return reply.code(401).send({ error: 'unauthenticated' });
       return { recoveryCodes: codes.shown, me };
     },

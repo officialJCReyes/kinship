@@ -36,6 +36,15 @@ export function oidcConfig(overrides: Partial<EnabledOidc> = {}): EnabledOidc {
   };
 }
 
+/** Group mapping as the docs suggest it (step 56b): exact names, a list for Member. */
+export const GROUPS: EnabledOidc['groups'] = {
+  superadmin: ['kinship-superadmins'],
+  familyadmin: ['kinship-family-admins'],
+  member: ['kinship-members', 'hale-cousins'],
+  user: ['kinship-users'],
+};
+export const MAPPING: Partial<EnabledOidc> = { groups: GROUPS, mapping: true };
+
 /** A person at the provider. */
 export interface ProviderUser {
   sub: string;

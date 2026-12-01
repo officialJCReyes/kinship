@@ -298,7 +298,32 @@ KinShip can let people sign in with an OpenID Connect provider instead of a KinS
    `OIDC_ISSUER_URL` is the provider's issuer exactly as its discovery document (`/.well-known/openid-configuration`) names it, a trailing slash included, and must start with `https://`. The secret can be a Docker secret instead (`OIDC_CLIENT_SECRET_FILE`, as for the email settings). `OIDC_SCOPES` (default `openid profile email groups`) and `OIDC_GROUPS_CLAIM` (default `groups`) are optional.
 3. Restart: `docker compose up -d`. The api's log says `single sign-on is on` and repeats the redirect URI. With `OIDC_ENABLED=true` and the issuer, client ID or secret missing, the api does not start, and its log says what is missing. A provider that cannot be reached does not stop KinShip; the sign-in page then says the provider cannot be reached.
 
-**Invitations** still work: the invited person opens the link and chooses **Continue with \<provider\>**. The account gets the email the invitation was sent to (the link is the proof), the invited role and the person, whatever email the provider has.
+**Invitations** still work: the invited person opens the link and chooses **Continue with \<provider\>**. The account gets the email the invitation was sent to (the link is the proof), the invited role (or the role from the groups, when group roles are on, below) and the person, whatever email the provider has.
+
+### Group roles
+
+With group roles, the provider's groups decide each SSO account's role. Name the groups in `.env`; setting at least one of these lines turns group roles on:
+
+```
+OIDC_GROUP_SUPERADMIN=kinship-superadmins
+OIDC_GROUP_FAMILY_ADMIN=kinship-family-admins
+OIDC_GROUP_MEMBER=kinship-members
+OIDC_GROUP_USER=kinship-users
+```
+
+The names are examples, not defaults. Each line can list several groups, comma separated. KinShip reads the groups from the claim named by `OIDC_GROUPS_CLAIM` (default `groups`) in the ID token, or from the provider's userinfo answer when the token does not carry it, as a list or a single name. **Names are compared exactly, case included** (`Kinship-Members` is not `kinship-members`). A provider that sends group IDs instead of names works too: put the IDs in these lines.
+
+- **The highest role wins**, SuperAdmin over Family Admin over Member over User, and **someone in none of these groups gets User** (read-only). To keep someone out of KinShip altogether, do not let them use the KinShip application at the provider (below).
+- **The role is checked again at every sign-in.** A change at the provider applies the next time the person signs in, and at the latest within 24 hours (an SSO session lasts no longer). In **Admin → Users** the role of an account linked to the provider reads "Set by \<provider\>" and cannot be changed there. Local accounts keep roles managed in KinShip.
+- **A new person** who signs in through the provider with a verified email, and matches no KinShip account, gets a new account with the role from the groups and no person; an admin links it to a person. Without group roles, such a sign-in is refused (invite the person instead).
+- **The first sign-in that links an existing account by email never lowers its role**: KinShip keeps the old role that once and records it for the SuperAdmins, so a mistake in the group names cannot demote every admin at once. From the next sign-in, the groups apply.
+- **The last SuperAdmin is never lowered**, by a group or anything else. Their sign-in keeps the role, KinShip records it and logs a warning.
+- **SuperAdmin by group needs the break glass first.** A group makes an account SuperAdmin only when it already is one, or has a KinShip password **and** an authenticator app set up. Until then the account gets its highest other role, and it sets both while signed in through the provider: **My settings → Set a local password**, then **Set up authenticator app**. The second step makes it a SuperAdmin at once. Neither is ever asked at a sign-in through the provider; they are for the break glass below.
+- Every link, unlink and role the provider changed is kept a year for the SuperAdmins. A SuperAdmin can **Unlink** an account from the provider in **Admin → Users** (never their own); its next sign-in through the provider links it again by verified email.
+
+**Restricting the application to chosen groups (Authentik):** open the KinShip application, then **Policy / Group / User Bindings**, and bind the groups that may use KinShip (for example the four above). Someone in none of them is then refused by Authentik before KinShip sees them. Other providers have a similar setting ("assigned users and groups", "access policy").
+
+**Sending the groups (Authentik):** the default `profile` scope mapping of an OAuth2/OpenID provider already sends a `groups` claim with the group names. Keep `groups` in `OIDC_SCOPES` for providers that need a scope for it.
 
 **The first-run setup** still makes the first SuperAdmin with a password, even with these settings in `.env`. It then asks you to sign in with the provider using the same email. Keep that password: it is your way back in (below).
 

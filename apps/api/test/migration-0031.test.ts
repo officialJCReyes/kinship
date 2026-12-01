@@ -356,9 +356,11 @@ describe('the rules in 0031', () => {
       await sql<{ id: string }>`select id from users where email = 'leo@hale.example'`.execute(test.owner)
     ).rows[0]!.id;
     await expect(
-      asUser(member, (trx) => sql`select * from kinship_auth.account_events_recent(10)`.execute(trx)),
+      asUser(member, (trx) => sql`select * from kinship_auth.account_events_page(10, null, null)`.execute(trx)),
     ).rejects.toThrow(/forbidden/);
-    const recent = await asUser(sa, (trx) => sql`select kind from kinship_auth.account_events_recent(3)`.execute(trx));
+    const recent = await asUser(sa, (trx) =>
+      sql`select kind from kinship_auth.account_events_page(3, null, null)`.execute(trx),
+    );
     expect(recent.rows).toHaveLength(3);
     await expect(
       asUser(member, (trx) => sql`select kinship_auth.unlink_identity(${member}, ${ISSUER})`.execute(trx)),

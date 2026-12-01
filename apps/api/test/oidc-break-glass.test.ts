@@ -4,7 +4,9 @@
 // provider (no code) and the password is refused. The deployer sets OIDC_ENABLED=false and restarts: the startup ends every
 // SSO session, and the SuperAdmin signs in with the password and then the authenticator's code. Switching SSO on again ends
 // the password sessions. "Restarting" is building the app again on the same database and running the startup step main.ts
-// runs. Time-dependent (TOTP steps on the api's clock, sessions on the database's): T0 and a year either side.
+// runs. Step 56b adds the group-made SuperAdmin: made by the provider with neither, it sets a local password and an
+// authenticator over SSO (promoted at once), then signs in locally after OIDC_ENABLED=false, and the setup's code is not taken
+// twice. Time-dependent (TOTP steps on the api's clock, sessions on the database's): T0 and a year either side.
 import { sql } from 'kysely';
 import { Secret, TOTP } from 'otpauth';
 import { describe, expect, it } from 'vitest';
@@ -13,7 +15,7 @@ import type { AppOptions } from '../src/app.js';
 import { endSessionsExcept } from '../src/auth/sso-store.js';
 import { readVersion } from '../src/version.js';
 import { PASSWORD, cookieHeader, createTestApp, insertUser, post, registerOwner } from './helpers/app.js';
-import { createMockProvider, mockOidcService, ssoRoundTrip } from './helpers/mock-oidc.js';
+import { createMockProvider, MAPPING, mockOidcService, ssoRoundTrip } from './helpers/mock-oidc.js';
 
 const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 const T0 = Date.UTC(2026, 10, 30, 12, 0, 10);
@@ -89,6 +91,68 @@ describe.each([
         } finally {
           await on.close();
         }
+      } finally {
+        await off.close();
+      }
+    } finally {
+      await t.close();
+    }
+  }, 60_000);
+
+  it('a SuperAdmin made by the group, after setting a local password and an authenticator over SSO, signs in locally after OIDC_ENABLED=false', async () => {
+    const provider = await createMockProvider();
+    let clock = now;
+    const t = await createTestApp({
+      oidc: mockOidcService(provider, { config: MAPPING, now: () => clock }),
+      now: () => clock,
+    });
+    const offApp = async () => {
+      await endSessionsExcept(t.db, 'password');
+      const app = buildApp({
+        db: t.db,
+        version: readVersion('abc1234', '2026-11-15T19:04:05Z'),
+        logLevel: 'silent',
+        sessions: { idleSeconds: 3600, maxSeconds: 86_400 },
+        failureDelayMs: 0,
+        pause: () => Promise.resolve(),
+        now: () => clock,
+      });
+      await app.ready();
+      registerOwner(app, t.owner);
+      return app;
+    };
+    try {
+      await insertUser(t.owner, { email: 'founder@hale.example', role: 'superadmin' });
+      const nora = { sub: 'nora-1', email: 'nora@hale.example', email_verified: true, groups: ['kinship-superadmins'] };
+      const first = await ssoRoundTrip(t.app, provider, nora);
+      const cookie = cookieHeader(first.callback!);
+      // Made by the provider: no local password, no authenticator, so not a SuperAdmin yet.
+      expect((await t.app.inject({ url: '/api/auth/me', headers: { cookie } })).json()).toMatchObject({
+        user: { role: 'user' },
+        superAdminByGroup: { missing: ['localPassword', 'authenticator'] },
+      });
+      const NEW = 'nora hale break-glass password';
+      expect((await post(t.app, '/api/auth/local-password', { newPassword: NEW }, { cookie })).statusCode).toBe(204);
+      const { secret } = (await post(t.app, '/api/auth/totp/setup', {}, { cookie })).json() as { secret: string };
+      const setupCode = TOTP.generate({ secret: Secret.fromBase32(secret), timestamp: clock });
+      const confirmed = await post(t.app, '/api/auth/totp/setup/confirm', { code: setupCode }, { cookie });
+      expect((confirmed.json() as { me: { user: { role: string } } }).me.user.role).toBe('superadmin');
+
+      // Break glass: OIDC_ENABLED=false and a restart. Password, then the code; the setup's code is not taken twice.
+      const off = await offApp();
+      try {
+        const password = await post(off, '/api/auth/login', { email: 'nora@hale.example', password: NEW });
+        expect(password.json()).toEqual({ next: 'totp' });
+        const pending = cookieHeader(password);
+        const reused = await post(off, '/api/auth/totp', { code: setupCode }, { cookie: pending });
+        expect(reused.json()).toEqual({ error: 'invalid_code' });
+        clock += 30_000;
+        const code = TOTP.generate({ secret: Secret.fromBase32(secret), timestamp: clock });
+        const signed = await post(off, '/api/auth/totp', { code }, { cookie: pending });
+        expect(signed.statusCode).toBe(200);
+        expect(
+          (await off.inject({ url: '/api/auth/me', headers: { cookie: cookieHeader(signed) } })).json(),
+        ).toMatchObject({ user: { role: 'superadmin', email: 'nora@hale.example' } });
       } finally {
         await off.close();
       }

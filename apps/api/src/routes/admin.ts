@@ -12,6 +12,8 @@ import type {
   AccountRoleLogLine,
   AccountStateLogLine,
   AccountStateResponse,
+  AccountEvent,
+  AccountEventsResponse,
   AccountsResponse,
   AccountSummary,
   ChangeRoleInput,
@@ -56,6 +58,13 @@ import { getPerson, isUuid } from '../people/store.js';
 import { isValidEmail, normalizeEmail } from './shared.js';
 import type { RouteLimit } from './shared.js';
 
+export interface AdminSso {
+  ssoOnly: () => boolean;
+  issuer: string | null;
+  mapping: boolean;
+}
+const NO_SSO: AdminSso = { ssoOnly: () => false, issuer: null, mapping: false };
+
 const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 64 } } };
 const isAdminRole = (role: Role): boolean => role === 'superadmin' || role === 'familyadmin';
 
@@ -90,9 +99,16 @@ export function registerAdminRoutes(
   app: FastifyInstance,
   limit: RouteLimit,
   flow: FlowDeps,
-  /** Single sign-on is on (step 56, ADR 0044): set-password links are refused, they would make a password nobody can use. */
-  ssoOnly: () => boolean = () => false,
+  /**
+   * Single sign-on (ADR 0044). While it is on, set-password links are refused (they would make a password nobody can use).
+   * `issuer` is the configured provider (null while SSO is off); with group mapping on, the roles of the accounts it signs in
+   * are set by the provider (step 56b).
+   */
+  sso: AdminSso = NO_SSO,
 ): void {
+  const { ssoOnly } = sso;
+  /** The transaction-local setting change_account_role reads (migration 0032): set only while group mapping is on. */
+  const roleIssuer = sso.mapping ? sso.issuer : null;
   const refuseResetWhileSso = (kind: 'invite' | 'reset') => {
     if (kind === 'reset' && ssoOnly()) throw new ApiError(403, 'local_sign_in_disabled');
   };
@@ -237,6 +253,7 @@ export function registerAdminRoutes(
         .orderBy('created_at')
         .orderBy('id')
         .execute();
+      const flags = await accountFlags(trx, sso.issuer);
       const links = await listOpenLinks(trx);
       const linkMail = await listLinkMail(trx);
       const inviters = await listInviters(trx);
@@ -267,6 +284,9 @@ export function registerAdminRoutes(
         const reset = resetFor.get(user.id);
         const disabled = user.disabled_at !== null;
         const lastSuperAdmin = user.role === 'superadmin' && !disabled && activeSuperAdmins <= 1;
+        const flag = flags.get(user.id);
+        const hasIdentity = flag?.has_identity === true;
+        const roleSetByProvider = sso.mapping && hasIdentity;
         return {
           id: user.id,
           kind: 'account',
@@ -283,11 +303,15 @@ export function registerAdminRoutes(
           setPasswordLink: reset ? summary(reset) : null,
           canSetPasswordLink: !disabled && canMakeSetPasswordLink(actor, { id: user.id, role: user.role }),
           canLinkPerson: canLinkPerson(actor, { id: user.id, role: user.role }),
-          allowedRoles: rolesSettableBy(actor, { id: user.id, role: user.role }),
+          allowedRoles: roleSetByProvider ? [] : rolesSettableBy(actor, { id: user.id, role: user.role }),
           disabledAt: user.disabled_at?.toISOString() ?? null,
           canDisable: !lastSuperAdmin && canDisableAccount(actor, { id: user.id, role: user.role }),
           canDelete: disabled && canDisableAccount(actor, { id: user.id, role: user.role }),
           lastSuperAdmin,
+          signIn: hasIdentity ? 'sso' : 'local',
+          localOnly: ssoOnly() && !hasIdentity,
+          roleSetByProvider,
+          hasLocalPassword: flag?.has_local_password ?? null,
         };
       });
       const invitations: AccountSummary[] = links
@@ -313,6 +337,10 @@ export function registerAdminRoutes(
           canDisable: false,
           canDelete: false,
           lastSuperAdmin: false,
+          signIn: null,
+          localOnly: false,
+          roleSetByProvider: false,
+          hasLocalPassword: null,
         }));
       if (actor.role !== 'superadmin') return { accounts: [...accounts, ...invitations] };
       const without = await sql<{ display_name: string }>`
@@ -462,7 +490,11 @@ export function registerAdminRoutes(
       if (!actor) throw forbidden();
       if (!isUuid(id)) throw notFound('account_not_found');
       // The role is read from the database on every request, so a change applies at once: no sign-out is needed.
-      const previous = await request.withTransaction((trx) => changeAccountRole(trx, id, body.role, body.currentRole));
+      // With group mapping on the database refuses (409 role_set_by_provider) an account whose role the provider sets.
+      const previous = await request.withTransaction(async (trx) => {
+        if (roleIssuer) await sql`select set_config('kinship.sso_role_issuer', ${roleIssuer}, true)`.execute(trx);
+        return changeAccountRole(trx, id, body.role, body.currentRole);
+      });
       if (previous !== body.role) {
         const line: AccountRoleLogLine = {
           event: 'account_role_changed',
@@ -588,6 +620,135 @@ export function registerAdminRoutes(
       return { linkId: created.id, kind: 'reset', token, expiresAt: created.expiresAt.toISOString() };
     },
   );
+
+  // --- single sign-on, for the SuperAdmins (step 56b, ADR 0044) -------------------------------------------------------
+  // Unlink: the account's identity of the configured provider goes, and its SSO sessions end. There is no hand-link: the
+  // next sign-in through the provider links again by verified email (or the person is invited). Never on your own account.
+  app.delete(
+    '/api/admin/accounts/:id/identity',
+    { config: limit, schema: { params: idParams } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const actor = request.user;
+      if (!actor || actor.role !== 'superadmin') throw forbidden();
+      if (!sso.issuer) throw notFound('sso_off');
+      if (!isUuid(id)) throw notFound('account_not_found');
+      if (id === actor.id) throw new ApiError(403, 'self_not_allowed');
+      const issuer = sso.issuer;
+      const unlinked = await request.withTransaction(async (trx) => {
+        const result = await sql<{
+          ok: boolean;
+        }>`select kinship_auth.unlink_identity(${id}::uuid, ${issuer}) as ok`.execute(trx);
+        return result.rows[0]?.ok === true;
+      });
+      if (!unlinked) throw notFound('identity_not_found');
+      request.log.info({ event: 'identity_unlinked', actor: actor.id, account: id }, 'identity_unlinked');
+      return reply.code(204).send();
+    },
+  );
+
+  // What the provider changed (links, roles, holds) and the unlinks, newest first, a page at a time. Kept a year.
+  app.get(
+    '/api/admin/account-events',
+    {
+      config: limit,
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            // Query strings are not coerced (app.ts): a number of 1 to 3 digits, checked below.
+            limit: { type: 'string', pattern: '^[0-9]{1,3}$' },
+            before: { type: 'string', maxLength: 200 },
+          },
+        },
+      },
+    },
+    async (request): Promise<AccountEventsResponse> => {
+      const actor = request.user;
+      if (!actor || actor.role !== 'superadmin') throw forbidden();
+      const query = request.query as { limit?: string; before?: string };
+      const size = query.limit === undefined ? EVENTS_PAGE_DEFAULT : Number(query.limit);
+      if (size < 1 || size > EVENTS_PAGE_MAX) throw badRequest('invalid_request');
+      const cursor = query.before === undefined ? null : readEventCursor(query.before);
+      if (query.before !== undefined && !cursor) throw badRequest('invalid_request');
+      const rows = await request.withTransaction(
+        async (trx) =>
+          (
+            await sql<EventRow>`
+              select id, created_at, created_at::text as at_text, user_id, display_name, kind, from_role, to_role, detail,
+                     issuer
+                from kinship_auth.account_events_page(${size + 1}, ${cursor?.at ?? null}::timestamptz,
+                                                      ${cursor?.id ?? null}::uuid)`.execute(trx)
+          ).rows,
+      );
+      const page = rows.slice(0, size);
+      const last = page.at(-1);
+      return {
+        events: page.map((row) => ({
+          id: row.id,
+          at: row.created_at.toISOString(),
+          accountId: row.user_id,
+          displayName: row.display_name,
+          kind: row.kind,
+          fromRole: row.from_role,
+          toRole: row.to_role,
+          detail: row.detail,
+          issuer: row.issuer,
+        })),
+        next: rows.length > size && last ? writeEventCursor(last.at_text, last.id) : null,
+      };
+    },
+  );
+}
+
+const EVENTS_PAGE_DEFAULT = 50;
+// One less than the database's cap (200), so asking for one more row tells whether there is a next page.
+const EVENTS_PAGE_MAX = 199;
+
+interface EventRow {
+  id: string;
+  created_at: Date;
+  at_text: string;
+  user_id: string;
+  display_name: string;
+  kind: AccountEvent['kind'];
+  from_role: Role | null;
+  to_role: Role | null;
+  detail: AccountEvent['detail'];
+  issuer: string | null;
+}
+
+/**
+ * The cursor of the events page: the last row's time as the database wrote it (microseconds; a JavaScript Date would lose
+ * them, and two events in the same millisecond would be skipped or repeated) and its id, as base64url JSON.
+ */
+export function writeEventCursor(at: string, id: string): string {
+  return Buffer.from(JSON.stringify({ at, id })).toString('base64url');
+}
+
+export function readEventCursor(raw: string): { at: string; id: string } | null {
+  try {
+    const value = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as unknown;
+    if (typeof value !== 'object' || value === null) return null;
+    const { at, id } = value as { at?: unknown; id?: unknown };
+    if (typeof at !== 'string' || typeof id !== 'string' || !isUuid(id)) return null;
+    // As Postgres prints a timestamptz: 2026-11-30 12:00:10.123456+00
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?[+-]\d{2}(:\d{2})?$/.test(at)) return null;
+    return { at, id };
+  } catch {
+    return null;
+  }
+}
+
+/** For each account: an identity of the configured provider, and (a SuperAdmin asking) a local password (migration 0032). */
+async function accountFlags(
+  trx: Parameters<typeof getPerson>[0],
+  issuer: string | null,
+): Promise<Map<string, { has_identity: boolean; has_local_password: boolean | null }>> {
+  const result = await sql<{ user_id: string; has_identity: boolean; has_local_password: boolean | null }>`
+    select user_id, has_identity, has_local_password from kinship_auth.sso_account_flags(${issuer})`.execute(trx);
+  return new Map(result.rows.map((row) => [row.user_id, row]));
 }
 
 /** Display names of some people, by id (placeholders have an empty name; none is ever linked). */

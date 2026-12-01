@@ -432,7 +432,13 @@ export function buildApp(options: AppOptions): FastifyInstance {
       },
     };
     // Own scope: the admin routes add an admin-only check and "never cache" to every route registered with them.
-    void routes.register(async (admin) => registerAdminRoutes(admin, limit, flow, deps.ssoOnly));
+    void routes.register(async (admin) =>
+      registerAdminRoutes(admin, limit, flow, {
+        ssoOnly: deps.ssoOnly,
+        issuer: options.oidc?.issuer ?? null,
+        mapping: options.oidc?.mapping ?? false,
+      }),
+    );
     // Own scope: SuperAdmin only, never cached.
     void routes.register(async (backups) =>
       registerBackupRoutes(backups, limit, { db, limiters, failureDelayMs, pause }, options.backups),
