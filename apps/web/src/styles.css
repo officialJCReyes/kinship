@@ -599,6 +599,8 @@ h3 {
 
 .stack {
   display: grid;
+  /* minmax(0, 1fr): a grid track is as wide as its widest content by default, so a wide table pushed the whole page sideways at 360 px. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
