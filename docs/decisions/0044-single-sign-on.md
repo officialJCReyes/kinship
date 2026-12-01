@@ -1,8 +1,8 @@
 # 0044. Single sign-on with OpenID Connect
 
-- Status: **Accepted, in progress** (JC, step 56: phase 1 report, answers and conditions in the step 56 prompts; 56a built
+- Status: **Accepted, built** (JC, step 56: phase 1 report, answers and conditions in the step 56 prompts; 56a built
   2026-11-30; 56b, group roles and the SSO side of the break glass, built 2026-12-01; 56c, the screens and the e2e stack,
-  still to come)
+  built 2026-12-01). JC's manual check against Authentik is still to do before 0.4 is tagged.
 - Date: 2026-11-30
 - Amends: [0043 Two-step sign-in](0043-two-step-sign-in.md) (an SSO sign-in is never asked for a code; the 55c limit on
   `begin_enrolment` is closed), [0020 Link an account to a person](0020-link-account-to-person.md) (its SSO line),
@@ -219,9 +219,63 @@ Never a code, state, nonce, token, the flow cookie or the session token. `state`
 was there), and in 56b `currentpassword`, `newpassword` and `groups`; a test greps the log of a whole round trip, and one
 the log of a group sign-in for the email and the group names. Failures are logged by class and OAuth error code only.
 
+### Screens (step 56c)
+- **Admin → Sign-in & SSO** (SuperAdmin only; `GET /api/admin/sso`, never cached): on or off, the issuer, the button name,
+  the redirect URI with Copy, whether a client ID and secret are set (never the secret), the scopes and groups claim, the
+  group names per role and whether mapping is on, and **your break glass** (a local password, an authenticator). While SSO is
+  off, the settings that are in `.env` anyway are read leniently (`OidcConfig.present`: never checked, never the secret, no
+  `_FILE` read) and the page says why a password is the only way in and how to turn SSO on (the break glass in reverse).
+  **Test discovery** (`POST /api/admin/sso/test-discovery`, `requestLimit`) fetches the issuer's discovery document afresh
+  (it does not touch the cached one sign-ins use) and reports whether its `issuer` is OIDC_ISSUER_URL exactly, a trailing
+  slash included, and whether `groups` is in `scopes_supported` or the groups claim in `claims_supported`; an error is one
+  line, cleaned of every `secretTexts` value, never a body. Results are in their own `role="status"` and `role="alert"`
+  elements. The events are the 56b paged route with **Show more** (20 a page).
+- **Admin → Users**: the Sign-in column (the provider's name, or "Local password"), the "Local only: cannot sign in while SSO
+  is on" marker, "Set by <provider>" under a provider-set role (Change role is unavailable and says why), and **Unlink from
+  <provider>** in the row menu (SuperAdmin only, an SSO account, never yourself) behind a dialog that says the person is
+  signed out and that the next sign-in links again by verified email. The invite dialog says, while SSO is on, that the
+  person accepts with "Continue with <provider>" and sets no KinShip password. The listing gained `inviteByEmail`
+  (admin-only): `AuthOptions.resetByEmail` is false while SSO is on, which had hidden "Send by email" in the invite dialog
+  although invitations still go by email (a 56a gap, fixed here).
+- **My settings**: the Sign-in row names the provider; **Set a local password** replaces the password form for an SSO
+  session (the current password only when there is one, from `me.ssoAccount`); a callout when `me.superAdminByGroup.missing`
+  is not empty; the Two-step card's **first-time setup** for an SSO session (a SuperAdmin without an authenticator, or an
+  account whose groups say SuperAdmin), with the recovery codes shown once with Copy and Download, as `/enrol` does.
+  `GET /api/auth/me` carries `ssoAccount: { hasLocalPassword, hasAuthenticator }` for a session signed in through the
+  provider.
+- **The persistent prompt** (answer 5): a SuperAdmin signed in through the provider whose break glass is not ready sees one
+  `role="status"` line at the top of every page with the way to My settings. It never blocks.
+- **Backups**: Download and Restore show `local_password_required`'s message with a link to My settings, instead of a
+  password field, for an SSO account with no local password (from `me`, or from the api's 403).
+- **Deployment**: a single sign-on card (on or off, the issuer's host, the redirect URI, how the api's last discovery went:
+  found, could not be reached, or not tried yet). No secret, no document.
+- **The invitation email** while SSO is on: chosen when the message is queued. `queueInvitation` passes the provider's name
+  as a parameter; the template adds one fixed paragraph (not an editable field: an admin cannot remove it by editing the
+  text) saying to choose "Continue with <provider>" and that no KinShip password is set. The outbox keeps the rendered
+  message, so a message queued before SSO was switched on keeps its wording. No migration and no new template.
+
 ### Tests and CI
-- API: an in-process mock provider (`test/helpers/mock-oidc.ts`, `jose`, RS256) behind an injected `fetch`. The e2e SSO
-  stack (its own database and compose project, an HTTPS mock provider in the runner with a test CA, `oidc.test`) is 56c.
+- API: an in-process mock provider (`test/helpers/mock-oidc.ts`, `jose`, RS256) behind an injected `fetch`.
+- e2e (step 56c), inside the existing "End-to-end (Playwright)" job, with no image change, no new job and no new dependency:
+  - a second compose project, `kinship-e2e-sso`, with **its own database**, api and web (port 18091), from the shipped
+    `compose.yml` and `.env.example` plus the OIDC lines. It must not share the main stack's database: an api with SSO on ends
+    every password session in its database at start;
+  - the mock provider (`e2e/support/sso-provider.ts`) runs in the Playwright runner's process over HTTPS at
+    `https://oidc.test:18443`: discovery, a signing key made fresh each run, an authorize page with a username field, the
+    token endpoint (authorization code, PKCE S256, client_secret_post or _basic) and userinfo. The ID token is signed with
+    `node:crypto`;
+  - **the test CA** is made fresh each run with the runner's `openssl`: a self-signed CA (2 days, `CA:TRUE`,
+    `keyCertSign`) and a server certificate for `oidc.test` signed by it (`subjectAltName=DNS:oidc.test`, `serverAuth`). The
+    CA certificate is mounted read-only into the api and named by `NODE_EXTRA_CA_CERTS`, the private-CA path INSTALL.md
+    gives deployers;
+  - one host name for both sides: `oidc.test` is the host gateway in the api (`extra_hosts`) and 127.0.0.1 in Chromium
+    (`--host-resolver-rules`), and HTTPS errors are ignored only in the `sso` Playwright project;
+  - the `sso` project has its own worker and runs beside the main journeys (which keep one worker between them). Its journeys:
+    the wizard with SSO on, password sign-in and Forgot password refused, group roles for each role and no group, an
+    unverified email refused, a verified-email link of an existing local account, an invitation through the provider, a group
+    SuperAdmin before and after a local password and an authenticator, Unlink then relink, Test discovery over the test CA,
+    and 360 px with 36 px tap targets on the new screens. The break glass stays at API level (`oidc-break-glass.test.ts`):
+    restarting the SSO stack's api with another `.env` costs more than it proves there.
 - Upgrade and smoke tests run with SSO off: `.env.example`'s lines are commented out and `compose.yml` adds no `OIDC_`
   interpolation (the api reads `.env` through `env_file`).
 
@@ -232,6 +286,5 @@ the log of a group sign-in for the email and the group names. Failures are logge
 - An email match trusts the provider: INSTALL.md says so in a warning.
 
 ## Follow-ups
-- 56c: Admin → Sign-in & SSO (Test discovery, events, break-glass steps), Users columns and markers, Unlink, My settings
-  cards, the Deployment card, the e2e SSO stack, the invitation email's SSO wording.
+- JC's manual check against Authentik (including the break glass) before 0.4 is tagged.
 - Single logout: later (decided).
