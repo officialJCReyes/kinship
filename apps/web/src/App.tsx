@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { BreakGlassPrompt } from './components/BreakGlassPrompt.js';
+import { AdminSsoPage } from './pages/AdminSsoPage.js';
 import { useLayoutEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import { usePendingStage, useSession, useSetupSignInWithProvider, useSetupStatus } from './auth.js';
@@ -196,6 +198,7 @@ export function App() {
       ) : null}
       <main id="main" className={fullWidth ? 'tree-main' : 'page-width'}>
         <NoticeList />
+        <BreakGlassPrompt />
         <Routes
           key={
             onSettings
@@ -232,6 +235,7 @@ export function App() {
               <Route path="emails" element={<AdminEmailsPage />} />
               <Route path="emails/:id" element={<AdminEmailsPage />} />
               <Route path="backups" element={<AdminBackupsPage />} />
+              <Route path="sso" element={<AdminSsoPage />} />
               <Route path="updates" element={<AdminUpdatesPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>

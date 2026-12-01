@@ -143,7 +143,7 @@ describe('Admin > Emails: the page and who sees it', () => {
       within(tabs)
         .getAllByRole('link')
         .map((a) => a.textContent),
-    ).toEqual(['Users', 'Storage & email', 'Emails', 'Backups', 'Updates']);
+    ).toEqual(['Users', 'Storage & email', 'Emails', 'Backups', 'Sign-in & SSO', 'Updates']);
     expect(await editor()).toBeTruthy();
   });
 

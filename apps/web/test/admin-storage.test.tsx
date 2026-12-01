@@ -104,7 +104,7 @@ describe('Admin > Storage & email: the page and who sees it', () => {
       within(tabs)
         .getAllByRole('link')
         .map((a) => a.textContent),
-    ).toEqual(['Users', 'Storage & email', 'Emails', 'Backups', 'Updates']);
+    ).toEqual(['Users', 'Storage & email', 'Emails', 'Backups', 'Sign-in & SSO', 'Updates']);
     const photos = await screen.findByRole('region', { name: 'Photos and files' });
     expect(within(photos).getByText(/Photos are on/)).toBeTruthy();
     expect(within(photos).getByText('0123456789abcdef')).toBeTruthy();

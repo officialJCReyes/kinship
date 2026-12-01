@@ -8,7 +8,7 @@
 //     keeps working until that code is confirmed, so giving up half-way changes nothing.
 // There is no "turn off": `kinship reset-totp` on the server is the only way (ADR 0043).
 import { RECOVERY_CODE_COUNT, RECOVERY_CODES_LOW } from '@kinship/shared';
-import type { AuthUser, MessageKey, TotpEnrolStart } from '@kinship/shared';
+import type { MeResponse, MessageKey, TotpEnrolStart } from '@kinship/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -193,18 +193,130 @@ function ScanPanel({
   );
 }
 
-export function TwoStepCard({ user }: { user: AuthUser }) {
+/**
+ * First-time setup from a session signed in through the provider (step 56c, the 56b routes): for a SuperAdmin with no
+ * authenticator, or an account whose groups say SuperAdmin. A local password comes first. Confirming the first code shows the
+ * ten recovery codes once and, when the groups say so, makes the account a SuperAdmin at once. Never asked at an SSO sign-in:
+ * it is for the local sign-in after OIDC_ENABLED=false.
+ */
+function SsoSetupCard({ me }: { me: MeResponse }) {
+  const client = useQueryClient();
+  const hasPassword = me.ssoAccount?.hasLocalPassword === true;
+  const [mode, setMode] = useState<
+    { kind: 'idle' } | { kind: 'scan'; start: TotpEnrolStart } | { kind: 'codes'; codes: string[] }
+  >({ kind: 'idle' });
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+
+  const begin = async () => {
+    setFailure(null);
+    setBusy(true);
+    try {
+      setMode({ kind: 'scan', start: await api.startSsoTotpSetup() });
+    } catch (error) {
+      setFailure(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirm = async (event: FormEvent) => {
+    event.preventDefault();
+    setFailure(null);
+    setBusy(true);
+    try {
+      const done = await api.confirmSsoTotpSetup(code.trim());
+      setCode('');
+      setMode({ kind: 'codes', codes: done.recoveryCodes });
+    } catch (error) {
+      setFailure(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // `me` is read again once the codes are put away: the role (a SuperAdmin now, when the groups say so) and the card change.
+  const finish = () => void client.invalidateQueries({ queryKey: meKey });
+
+  return (
+    <section className="card settings-card two-step" aria-labelledby="two-step-title">
+      <h2 id="two-step-title">{t('settings.twoStep.title')}</h2>
+      <p className="muted">{t('settings.twoStep.ssoHelp')}</p>
+      {!hasPassword ? <p className="callout">{t('settings.twoStep.passwordFirst')}</p> : null}
+      {hasPassword && mode.kind === 'idle' ? (
+        <div className="actions wrap">
+          <button className="button primary" type="button" disabled={busy} onClick={() => void begin()}>
+            {busy ? t('settings.twoStep.working') : t('settings.twoStep.setUp')}
+          </button>
+        </div>
+      ) : null}
+      {mode.kind === 'scan' ? (
+        <form className="two-step-panel" onSubmit={(event) => void confirm(event)} noValidate>
+          <PanelHeading>{t('settings.twoStep.setUp')}</PanelHeading>
+          <h4 className="enrol-step">{t('settings.twoStep.scan')}</h4>
+          <AuthenticatorKey start={mode.start} />
+          <h4 className="enrol-step">{t('settings.twoStep.enterNew')}</h4>
+          <Field
+            label={t('settings.twoStep.newCode')}
+            name="two-step-setup-code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]*"
+            maxLength={6}
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            required
+          />
+          <div className="actions wrap">
+            <button className="button primary" type="submit" disabled={busy}>
+              {busy ? t('settings.twoStep.working') : t('settings.twoStep.turnOn')}
+            </button>
+            <button className="button" type="button" disabled={busy} onClick={() => setMode({ kind: 'idle' })}>
+              {t('settings.twoStep.cancel')}
+            </button>
+          </div>
+        </form>
+      ) : null}
+      <div className="alert-slot" role="alert">
+        {failure ? <div className="alert">{failureText(failure, 'new-app')}</div> : null}
+      </div>
+      <div className="two-step-status" role="status">
+        {mode.kind === 'codes' ? t('settings.twoStep.result.setUp') : ''}
+      </div>
+      {mode.kind === 'codes' ? (
+        <div className="two-step-panel">
+          <PanelHeading>{t('settings.twoStep.newCodesTitle')}</PanelHeading>
+          <p className="small">{t('settings.twoStep.newCodesIntro')}</p>
+          <RecoveryCodeList codes={mode.codes} email={me.user.email} />
+          <div className="actions wrap">
+            <button className="button primary" type="button" onClick={finish}>
+              {t('settings.twoStep.done')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+export function TwoStepCard({ me }: { me: MeResponse }) {
+  const user = me.user;
   const isSuperAdmin = user.role === 'superadmin';
+  // A session signed in through the provider, with no authenticator yet: first-time setup (step 56c).
+  const ssoSetup =
+    me.ssoAccount !== undefined &&
+    !me.ssoAccount.hasAuthenticator &&
+    (isSuperAdmin || me.superAdminByGroup !== undefined);
   const client = useQueryClient();
   const status = useQuery({
     queryKey: totpStatusKey,
     queryFn: ({ signal }) => api.fetchTotpStatus(signal),
-    enabled: isSuperAdmin,
+    enabled: isSuperAdmin && !ssoSetup,
     retry: false,
   });
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [result, setResult] = useState<'' | 'regenerated' | 'replaced' | 'cancelled'>('');
 
+  if (ssoSetup) return <SsoSetupCard me={me} />;
   // Two-step sign-in is for SuperAdmins in 0.4: nobody else sees this card.
   if (!isSuperAdmin) return null;
 

@@ -9,7 +9,8 @@ import { NotFoundPage } from './NotFoundPage.js';
 
 /**
  * Everything under /admin. A Member or a User gets the not-found page (the API refuses them anyway), so the address does
- * not even say that an admin area exists. The tabs are Users; Storage & email, Emails and Backups (SuperAdmin only); and
+ * not even say that an admin area exists. The tabs are Users; Storage & email, Emails, Backups and Sign-in & SSO (SuperAdmin
+ * only; the last since step 56c); and
  * Updates (a Family Admin sees only a note there). Emails comes right after Storage & email (prompt 12; the mockup puts it later).
  */
 export function AdminLayout() {
@@ -25,6 +26,7 @@ export function AdminLayout() {
             <NavLink to="/admin/storage">{t('admin.tab.storage')}</NavLink>
             <NavLink to="/admin/emails">{t('admin.tab.emails')}</NavLink>
             <NavLink to="/admin/backups">{t('admin.tab.backups')}</NavLink>
+            <NavLink to="/admin/sso">{t('admin.tab.sso')}</NavLink>
           </>
         ) : null}
         <NavLink to="/admin/updates">{t('admin.tab.updates')}</NavLink>

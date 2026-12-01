@@ -9,7 +9,7 @@ import { Field } from '../components/Field.js';
 import { PersonPicker } from '../components/PersonPicker.js';
 import { SelectField } from '../components/SelectField.js';
 import { t } from '../i18n.js';
-import { useAuthOptions } from '../lib/auth-options.js';
+import { useAuthOptions, useSso } from '../lib/auth-options.js';
 import { errorMessage } from '../lib/errors.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -30,7 +30,10 @@ export function InviteDialog({
   onCreated,
   onEmailed,
   onClose,
+  inviteByEmail,
 }: {
+  /** Email is set up (Admin → Users' listing says so; step 56c). Undefined: fall back on the sign-in options. */
+  inviteByEmail?: boolean | undefined;
   me: AuthUser;
   /** People who already have an account or an open invitation: they cannot be chosen. */
   takenPersonIds: readonly string[];
@@ -48,7 +51,8 @@ export function InviteDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const options = useAuthOptions();
-  const mailOn = options.data?.resetByEmail === true;
+  const sso = useSso();
+  const mailOn = inviteByEmail ?? options.data?.resetByEmail === true;
   // null: follow the default (ticked when email is set up). The box is shown only when email is set up.
   const [sendChoice, setSendChoice] = useState<boolean | null>(null);
   const sendEmail = mailOn && (sendChoice ?? true);
@@ -110,6 +114,11 @@ export function InviteDialog({
     <Dialog title={t('invite.title')} onClose={onClose}>
       <form className="stack" onSubmit={(event) => void onSubmit(event)} noValidate>
         <p className="muted">{t('invite.intro')}</p>
+        {sso.providerName !== null ? (
+          <p className="callout" role="note">
+            {t('invite.sso', { provider: sso.providerName })}
+          </p>
+        ) : null}
         {error ? (
           <div className="alert" role="alert">
             {errorMessage(error)}
