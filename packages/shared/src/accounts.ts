@@ -199,6 +199,11 @@ export interface AccountsResponse {
    * sign-in yet (step 55, ADR 0043). Until they do, their password alone reaches the enrolment page.
    */
   superAdminsWithoutTwoStep?: string[];
+  /**
+   * Email is set up, so an invitation can go by email (step 56c). Separate from AuthOptions.resetByEmail, which is false while
+   * single sign-on is on although invitations still go by email.
+   */
+  inviteByEmail?: boolean;
 }
 
 /**

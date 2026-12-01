@@ -79,6 +79,8 @@ export const SSO_ERROR_CODES = [
   'sso_session_required',
   // Unlink: the account has no identity of the configured provider: 404.
   'identity_not_found',
+  // Test discovery with no issuer in .env: 404.
+  'sso_not_configured',
 ] as const;
 
 /** Body of POST /api/auth/local-password (from an SSO session): the current password only when the account has one. */
@@ -124,3 +126,43 @@ export interface AccountEventsResponse {
   events: AccountEvent[];
   next: string | null;
 }
+
+/** The group names for each role, as OIDC_GROUP_* lists them (step 56c). */
+export interface SsoGroupNames {
+  superadmin: string[];
+  familyadmin: string[];
+  member: string[];
+  user: string[];
+}
+
+/**
+ * GET /api/admin/sso (SuperAdmin only, never cached): what Admin → Sign-in & SSO shows (step 56c). The client secret is never
+ * in it, only whether one is set. While single sign-on is off, the settings that are in .env anyway are shown as written.
+ */
+export interface SsoAdminStatus {
+  enabled: boolean;
+  issuer: string | null;
+  providerName: string | null;
+  /** What to register at the provider: PUBLIC_URL + /api/auth/oidc/callback. */
+  redirectUri: string;
+  clientIdSet: boolean;
+  clientSecretSet: boolean;
+  /** The scopes requested; null while off (not read). */
+  scopes: string[] | null;
+  groupsClaim: string;
+  groups: SsoGroupNames;
+  /** Group mapping is on (at least one group name set). */
+  mapping: boolean;
+  /** The signed-in SuperAdmin's own break glass. */
+  you: { hasLocalPassword: boolean; hasAuthenticator: boolean };
+}
+
+/** POST /api/admin/sso/test-discovery: a fresh fetch of the issuer's discovery document. */
+export type SsoDiscoveryReport =
+  | { ok: true; issuerMatches: boolean; advertisedIssuer: string; groupsScope: boolean; groupsClaim: boolean }
+  | { ok: false; error: string };
+
+export const SSO_ADMIN_ROUTES = [
+  { method: 'GET', path: '/api/admin/sso', access: 'superadmin' },
+  { method: 'POST', path: '/api/admin/sso/test-discovery', access: 'superadmin' },
+] as const;

@@ -13,11 +13,12 @@ import { resolveSession } from './auth/store.js';
 import type { SessionUser } from './auth/store.js';
 import type { PendingStage } from './auth/totp.js';
 import { hashToken } from './auth/tokens.js';
-import type { TrustProxy } from './config.js';
+import type { OidcConfig, TrustProxy } from './config.js';
 import type { Database } from './db.js';
 import { ApiError, fromDatabaseError } from './errors.js';
 import { withUserTransaction } from './request-context.js';
 import { registerAdminRoutes } from './routes/admin.js';
+import { registerSsoAdminRoutes } from './routes/sso-admin.js';
 import { registerAuthRoutes, SESSION_COOKIE, setSessionCookie } from './routes/auth.js';
 import { registerLabelRoutes } from './routes/labels.js';
 import { registerLinkRoutes } from './routes/links.js';
@@ -83,6 +84,11 @@ export interface AppOptions {
    * (sign-in, invitation and set-password links, "Forgot password?", admin set-password links) is refused. Undefined: off.
    */
   oidc?: OidcService;
+  /**
+   * Admin → Sign-in & SSO (step 56c): the settings while single sign-on is off (what is in .env anyway), and every secret of
+   * the install to clean Test discovery's errors. With `oidc` set, its settings are used.
+   */
+  ssoAdmin?: { config: OidcConfig; secrets: string[]; fetch?: typeof fetch };
   /** Tests: hold the work a reset request does after its reply, and see when it ends. */
   resetRequests?: ResetRequestHooks;
   /** Connected as the app role. */
@@ -388,7 +394,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   // Registered after the rate-limit plugin, so the routes below can use its per-route settings.
   const requestLimit = { max: loginRequestsPerMinute, timeWindow: '1 minute' };
-  const flow = { mail: options.mail, publicUrl: options.publicUrl ?? 'http://localhost:8080' };
+  const flow = {
+    mail: options.mail,
+    publicUrl: options.publicUrl ?? 'http://localhost:8080',
+    ssoProviderName: options.oidc?.providerName ?? null,
+  };
   const deps = {
     db,
     sessions,
@@ -454,6 +464,19 @@ export function buildApp(options: AppOptions): FastifyInstance {
         testRequestsPerMinute: options.mailTestRequestsPerMinute ?? 10,
       }),
     );
+    // Own scope: SuperAdmin only, never cached. Single sign-on's status and Test discovery (step 56c).
+    void routes.register(async (ssoRoutes) =>
+      registerSsoAdminRoutes(ssoRoutes, {
+        db,
+        config: options.oidc ? options.oidc.config : (options.ssoAdmin?.config ?? { enabled: false }),
+        publicUrl: options.publicUrl ?? 'http://localhost:8080',
+        secrets: options.ssoAdmin?.secrets ?? [],
+        ...((options.ssoAdmin?.fetch ?? options.oidc?.fetch)
+          ? { fetch: (options.ssoAdmin?.fetch ?? options.oidc?.fetch)! }
+          : {}),
+        requestLimit,
+      }),
+    );
     // Own scope: SuperAdmin only, never cached. Reads what the services above already know; adds no source of secrets.
     void routes.register(async (deployment) =>
       registerDeploymentRoutes(deployment, limit, {
@@ -465,6 +488,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
         backups: options.backups,
         mail: options.mail,
         jobs: options.jobs,
+        oidc: options.oidc,
       }),
     );
     // Own scope: the update routes check their own roles (SuperAdmin, and for What's new any admin) and are never cached.

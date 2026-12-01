@@ -342,11 +342,13 @@ export function registerAdminRoutes(
           roleSetByProvider: false,
           hasLocalPassword: null,
         }));
-      if (actor.role !== 'superadmin') return { accounts: [...accounts, ...invitations] };
+      const inviteByEmail = mailReady(flow.mail);
+      if (actor.role !== 'superadmin') return { accounts: [...accounts, ...invitations], inviteByEmail };
       const without = await sql<{ display_name: string }>`
         select display_name from kinship_auth.superadmins_without_totp()`.execute(trx);
       return {
         accounts: [...accounts, ...invitations],
+        inviteByEmail,
         superAdminsWithoutTwoStep: without.rows.map((row) => row.display_name),
       };
     });

@@ -82,6 +82,8 @@ export interface MeResponse {
   treeName: string | null;
   /** Only on GET /api/auth/me, for an SSO session whose groups say SuperAdmin before the account can be one (step 56b). */
   superAdminByGroup?: SuperAdminByGroup;
+  /** Only on GET /api/auth/me, for a session signed in through the provider (step 56c): the break glass, for My settings. */
+  ssoAccount?: { hasLocalPassword: boolean; hasAuthenticator: boolean };
 }
 
 export interface SetupStatus {

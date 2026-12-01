@@ -21,6 +21,11 @@ export interface InvitationParams {
   link: string;
   /** The inviter's own note, or null. */
   note: string | null;
+  /**
+   * Single sign-on's provider name when the invitation was queued while it was on (step 56c), else null. A message queued
+   * before 0.4 has no such field: read as null.
+   */
+  provider?: string | null;
 }
 
 const ROLE_TEXT: Record<InvitationParams['role'], string> = {
@@ -107,6 +112,14 @@ export const invitation: TemplateDef<InvitationParams> = {
           },
     );
     nodes.push({ kind: 'paragraph', text: ROLE_TEXT[p.role] });
+    const provider = typeof p.provider === 'string' && p.provider.trim() !== '' ? p.provider.trim() : null;
+    if (provider) {
+      // Single sign-on is on: no KinShip password is set; the invitation is accepted by signing in with the provider.
+      nodes.push({
+        kind: 'paragraph',
+        text: `You sign in with ${provider}. Open the invitation, choose “Continue with ${provider}” and sign in there. You do not set a KinShip password.`,
+      });
+    }
     nodes.push({ kind: 'button', label: 'Accept invitation', url: p.link });
     nodes.push({
       kind: 'small',

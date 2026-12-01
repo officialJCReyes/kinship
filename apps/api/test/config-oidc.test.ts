@@ -27,12 +27,30 @@ describe('OIDC_ENABLED', () => {
       const warnings: string[] = [];
       const env = { ...sso, ...(value === undefined ? {} : { OIDC_ENABLED: value }) };
       if (value === undefined) delete (env as Record<string, string | undefined>)['OIDC_ENABLED'];
-      expect(load(env, (m) => warnings.push(m)).oidc, String(value)).toEqual({ enabled: false });
+      const oidc = load(env, (m) => warnings.push(m)).oidc;
+      expect(oidc.enabled, String(value)).toBe(false);
       // A value that is neither empty, true nor false is probably a typo: say so.
       expect(warnings.length, String(value)).toBe(['yes', '1', 'on'].includes(value ?? '') ? 1 : 0);
     }
-    // Off: the other settings are not read, so a broken one does not stop the api.
-    expect(load({ OIDC_ENABLED: 'false', OIDC_ISSUER_URL: 'http://plain.example' }).oidc).toEqual({ enabled: false });
+    // Off: the other settings are not checked, so a broken one does not stop the api. What is there is kept, leniently, for
+    // Admin → Sign-in & SSO (step 56c): never the secret, only whether one is set, and no _FILE is read.
+    expect(load({ OIDC_ENABLED: 'false', OIDC_ISSUER_URL: 'http://plain.example' }).oidc).toEqual({
+      enabled: false,
+      present: {
+        issuer: 'http://plain.example',
+        clientIdSet: false,
+        clientSecretSet: false,
+        providerName: null,
+        groupsClaim: 'groups',
+        groups: { superadmin: [], familyadmin: [], member: [], user: [] },
+      },
+    });
+    const off = load({ ...sso, OIDC_ENABLED: 'false', OIDC_GROUP_MEMBER: 'kinship-members, hale-cousins' }).oidc;
+    expect(off).toMatchObject({
+      enabled: false,
+      present: { clientIdSet: true, clientSecretSet: true, groups: { member: ['kinship-members', 'hale-cousins'] } },
+    });
+    expect(JSON.stringify(off)).not.toContain(sso.OIDC_CLIENT_SECRET);
   });
 
   it('is on for "true" in any case, with the defaults of the SSO doc', () => {
