@@ -62,6 +62,8 @@ export default defineConfig({
       name: 'sso',
       testMatch: /sso\/.*\.spec\.ts/,
       workers: 1,
+      // Stateful and serial (the wizard runs once): a retry would rerun the wizard and hide the real failure behind a second one.
+      retries: 0,
       use: {
         ...devices['Desktop Chrome'],
         baseURL: SSO_BASE_URL,

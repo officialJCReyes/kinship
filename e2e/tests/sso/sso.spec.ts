@@ -182,7 +182,7 @@ test('a group SuperAdmin is a User until a local password and an authenticator, 
   await expect(page.getByText(/Your provider makes you a SuperAdmin/)).toBeVisible();
   await expect(page.getByText('Set a local password first (in Account, above).')).toBeVisible();
 
-  await page.getByLabel('New password').fill(LOCAL_PASSWORD);
+  await page.getByLabel('New password', { exact: true }).fill(LOCAL_PASSWORD);
   await page.getByLabel('Type the new password again').fill(LOCAL_PASSWORD);
   await page.getByRole('button', { name: 'Save local password' }).click();
   await expect(page.getByText('Your local password is saved.')).toBeVisible();
