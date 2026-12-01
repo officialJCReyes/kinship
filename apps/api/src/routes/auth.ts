@@ -3,12 +3,14 @@ import { parseUserSettings } from '@kinship/shared';
 import type {
   AuthOptions,
   ChangePasswordRequest,
+  LocalPasswordRequest,
   LoginRequest,
   MeResponse,
   ResetRequest,
   SessionStage,
   SignInNext,
   SignInResult,
+  SuperAdminByGroup,
   ResetRequestAccepted,
   UpdateMeRequest,
   UserSettings,
@@ -37,7 +39,7 @@ import { requestPasswordReset } from '../auth/links.js';
 import { generateLinkToken, generateSessionToken, hashToken } from '../auth/tokens.js';
 import { mailReady, queuePasswordChanged, queueReset, resetByEmailAvailable } from '../mail/flows.js';
 import { withUserTransaction } from '../request-context.js';
-import { sessionAuthMethod } from '../auth/sso-store.js';
+import { sessionAuthMethod, ssoAccountState, ssoSetLocalPassword } from '../auth/sso-store.js';
 import { isValidEmail, LOCAL_SIGN_IN_DISABLED, normalizeEmail, passwordGuards, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
 
@@ -173,8 +175,85 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     if (!request.user) return reply.code(401).send({ error: 'unauthenticated' });
     const me = await readMe(db, request.user.id);
     if (!me) return reply.code(401).send({ error: 'unauthenticated' });
+    // Step 56b: the groups of this SSO sign-in say SuperAdmin, but the account is not one yet. Say what it still needs.
+    const tokenHash = request.sessionTokenHash;
+    if (deps.oidc && tokenHash && me.user.role !== 'superadmin') {
+      const state = await ssoAccountState(db, tokenHash);
+      if (state?.superAdminByGroup) {
+        const missing: SuperAdminByGroup['missing'] = [];
+        if (state.passwordHash === null) missing.push('localPassword');
+        if (!state.hasTotp) missing.push('authenticator');
+        return { ...me, superAdminByGroup: { missing } } satisfies MeResponse;
+      }
+    }
     return me;
   });
+
+  // "Set a local password" (step 56b, ADR 0044), for an account signed in through the provider: the break-glass password. It
+  // cannot be used to sign in while single sign-on is on. The current password is asked only when the account has one. Wrong
+  // ones count against the same limiters as Change password. It clears a lock from a secure link, retires open set-password
+  // links, sends the "password changed" notice, and ends no session.
+  app.post(
+    '/api/auth/local-password',
+    {
+      config: { rateLimit: requestLimit },
+      onRequest: requireUser,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['newPassword'],
+          additionalProperties: false,
+          properties: {
+            currentPassword: { type: 'string', maxLength: MAX_PASSWORD_LENGTH },
+            newPassword: { type: 'string', maxLength: MAX_PASSWORD_LENGTH },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const user = request.user;
+      const tokenHash = request.sessionTokenHash;
+      if (!user || !tokenHash) return reply.code(401).send({ error: 'unauthenticated' });
+      void reply.header('Cache-Control', 'no-store');
+      if ((await sessionAuthMethod(db, tokenHash)) !== 'oidc') {
+        return reply.code(403).send({ error: 'sso_session_required' });
+      }
+      const body = request.body as LocalPasswordRequest;
+      const guards = passwordGuards(limiters, request, user.id);
+      const verdict = guards.check();
+      if (verdict.action === 'block') {
+        const seconds = retrySeconds(verdict.retryAfterMs);
+        return reply
+          .code(429)
+          .header('Retry-After', String(seconds))
+          .send({ error: 'rate_limited', retryAfterSeconds: seconds });
+      }
+      if (body.newPassword.length < MIN_PASSWORD_LENGTH) {
+        return reply.code(400).send({ error: 'password_too_short', minLength: MIN_PASSWORD_LENGTH });
+      }
+      if (verdict.action === 'delay') await pause(verdict.ms);
+
+      const state = await ssoAccountState(db, tokenHash);
+      if (!state) return reply.code(401).send({ error: 'unauthenticated' });
+      if (state.passwordHash !== null) {
+        const ok = await verifyPassword(state.passwordHash, body.currentPassword ?? '');
+        if (!ok) {
+          guards.recordFailure();
+          await sleep(failureDelayMs);
+          return reply.code(400).send({ error: 'invalid_current_password' });
+        }
+        guards.reset(limiters.passwordSession);
+      }
+      const passwordHash = await hashPassword(body.newPassword);
+      const queued = await request.withTransaction(async (trx) => {
+        if (!(await ssoSetLocalPassword(trx, tokenHash, passwordHash))) return null;
+        return (await queuePasswordChanged(trx, deps.flow, user.id, new Date())) ?? false;
+      });
+      if (queued === null) return reply.code(401).send({ error: 'unauthenticated' });
+      if (queued) deps.flow.mail?.kick();
+      return reply.code(204).send();
+    },
+  );
 
   // Change your own password. The account's other sessions are signed out and this one gets a new cookie, so a stolen
   // cookie dies with the change. The limits apply before any hashing, and a wrong current password counts as a failure.

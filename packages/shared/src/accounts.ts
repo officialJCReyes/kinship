@@ -179,6 +179,17 @@ export interface AccountSummary {
   canDelete: boolean;
   /** This account is the only active SuperAdmin: it can never be demoted, disabled or deleted. */
   lastSuperAdmin: boolean;
+  /**
+   * How the account signs in (step 56b): `sso` when it has an identity of the configured provider, `local` otherwise (always
+   * `local` while single sign-on is off). Null for an invitation.
+   */
+  signIn: 'local' | 'sso' | null;
+  /** Single sign-on is on and the account has no identity of the provider: it cannot sign in until the provider matches it. */
+  localOnly: boolean;
+  /** Group mapping is on and the account has an identity: its role reads "Set by <provider>" and cannot be changed here. */
+  roleSetByProvider: boolean;
+  /** The account has a local password. For a SuperAdmin asking only: null for a Family Admin, and for an invitation. */
+  hasLocalPassword: boolean | null;
 }
 
 export interface AccountsResponse {
@@ -417,10 +428,15 @@ export const ACCOUNT_ROUTES = [
   { method: 'POST', path: '/api/admin/accounts/:id/enable', access: 'admin' },
   { method: 'GET', path: '/api/admin/accounts/:id/delete-preview', access: 'admin' },
   { method: 'POST', path: '/api/admin/accounts/:id/delete', access: 'admin' },
+  // Single sign-on (step 56b, ADR 0044): Unlink, and what the provider changed.
+  { method: 'DELETE', path: '/api/admin/accounts/:id/identity', access: 'superadmin' },
+  { method: 'GET', path: '/api/admin/account-events', access: 'superadmin' },
   { method: 'POST', path: '/api/links/lookup', access: 'public' },
   { method: 'POST', path: '/api/links/accept', access: 'public' },
   { method: 'POST', path: '/api/links/secure', access: 'public' },
   { method: 'POST', path: '/api/auth/password', access: 'signed-in' },
+  // "Set a local password", from a session signed in through the provider only (step 56b).
+  { method: 'POST', path: '/api/auth/local-password', access: 'signed-in' },
   { method: 'POST', path: '/api/auth/reset-request', access: 'public' },
   { method: 'GET', path: '/api/auth/options', access: 'public' },
 ] as const;

@@ -1612,6 +1612,12 @@ export const en = {
   'error.sso_session': 'You signed in with single sign-on: change your password at your provider.',
   'error.sso_off': 'Single sign-on is not switched on.',
   'error.sso_unavailable': 'The sign-in provider cannot be reached right now. Try again later.',
+  'error.role_set_by_provider':
+    'This role is set by the sign-in provider’s groups. Change the person’s groups at the provider instead.',
+  'error.local_password_required':
+    'You signed in with single sign-on and have no KinShip password yet. Set one in My settings → Account first.',
+  'error.sso_session_required': 'This is only for accounts signed in with single sign-on.',
+  'error.identity_not_found': 'This account is not linked to the sign-in provider.',
   'updates.version.nextCheck': 'Next check',
   'updates.banner.region': 'Update notice',
   'updates.backup.ago': '{age} ago',

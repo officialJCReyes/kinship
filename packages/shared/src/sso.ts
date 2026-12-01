@@ -3,6 +3,7 @@
 // Single sign-on with OpenID Connect (step 56, ADR 0044). While it is on, the only way in is the provider: the web asks the api
 // for the provider's address (a POST, so an invitation token never travels in a URL), the browser goes there, and the provider
 // sends it back to GET /api/auth/oidc/callback, which signs in and sends the browser on to a page of the web.
+import type { Role } from './api.js';
 import type { SignInResult } from './totp.js';
 
 /** Body of POST /api/auth/oidc/start. */
@@ -67,4 +68,59 @@ export const SSO_ERROR_CODES = [
   'sso_off',
   // The provider cannot be reached (its discovery document): 503.
   'sso_unavailable',
+  // Step 56b. Admin → Users: the role of an account the provider's groups set (group mapping on, and the account has an
+  // identity of the provider): 409. It would be overwritten at the next sign-in.
+  'role_set_by_provider',
+  // A route that asks for the password again (a backup download ticket, a restore), or authenticator setup, from an SSO
+  // account that has no local password yet: 403. My settings → Set a local password first.
+  'local_password_required',
+  // "Set a local password" or "Set up authenticator app" for SSO accounts, from a session that was not signed in through the
+  // provider: 403.
+  'sso_session_required',
+  // Unlink: the account has no identity of the configured provider: 404.
+  'identity_not_found',
 ] as const;
+
+/** Body of POST /api/auth/local-password (from an SSO session): the current password only when the account has one. */
+export interface LocalPasswordRequest {
+  currentPassword?: string;
+  newPassword: string;
+}
+
+/**
+ * On GET /api/auth/me for an SSO session whose groups say SuperAdmin while the account is not one yet: what it still needs
+ * before the groups can make it one (step 56b, ADR 0044). Until then it has the highest other role the groups give.
+ */
+export interface SuperAdminByGroup {
+  missing: ('localPassword' | 'authenticator')[];
+}
+
+export const ACCOUNT_EVENT_KINDS = [
+  'identity_linked',
+  'identity_unlinked',
+  'role_changed_by_provider',
+  'role_lowering_held',
+  'role_kept_last_superadmin',
+  'superadmin_granted',
+] as const;
+export type AccountEventKind = (typeof ACCOUNT_EVENT_KINDS)[number];
+
+/** One thing the provider (or an Unlink) changed, for the SuperAdmins. */
+export interface AccountEvent {
+  id: string;
+  at: string;
+  accountId: string;
+  displayName: string;
+  kind: AccountEventKind;
+  fromRole: Role | null;
+  toRole: Role | null;
+  /** How an identity was linked (invitation, email, new), or that an admin unlinked it. */
+  detail: 'invitation' | 'email' | 'new' | 'admin' | null;
+  issuer: string | null;
+}
+
+/** Answer to GET /api/admin/account-events: newest first. `next` is the cursor for the page after, or null at the end. */
+export interface AccountEventsResponse {
+  events: AccountEvent[];
+  next: string | null;
+}

@@ -22,6 +22,7 @@ import type {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { MAX_PASSWORD_LENGTH, verifyPassword } from '../auth/passwords.js';
 import { requireSuperAdmin } from '../auth/guards.js';
+import { ssoAccountState } from '../auth/sso-store.js';
 import { findLogin } from '../auth/store.js';
 import { listBackups } from '../backup/archive.js';
 import type { Scheduler } from '../backup/scheduler.js';
@@ -44,7 +45,7 @@ export interface BackupService {
 }
 
 interface Refusal {
-  status: 400 | 429;
+  status: 400 | 403 | 429;
   body: Record<string, unknown>;
   retryAfter?: number;
 }
@@ -95,6 +96,10 @@ export function registerBackupRoutes(
     user: { id: string; email: string },
     password: string,
   ): Promise<Refusal | null> => {
+    // An SSO account with no local password yet (step 56b): nothing to type. Not a failure: it says where to set one.
+    const tokenHash = request.sessionTokenHash;
+    const sso = tokenHash ? await ssoAccountState(db, tokenHash) : undefined;
+    if (sso && sso.passwordHash === null) return { status: 403, body: { error: 'local_password_required' } };
     const guards = passwordGuards(limiters, request, user.id);
     const verdict = guards.check();
     if (verdict.action === 'block') {

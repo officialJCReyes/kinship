@@ -49,6 +49,10 @@ function account(partial: Partial<AccountSummary> & Pick<AccountSummary, 'id' | 
     canDisable: false,
     canDelete: false,
     lastSuperAdmin: false,
+    signIn: 'local',
+    localOnly: false,
+    roleSetByProvider: false,
+    hasLocalPassword: null,
     ...partial,
   };
 }

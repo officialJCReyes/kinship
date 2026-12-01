@@ -73,6 +73,8 @@ export function fromDatabaseError(error: unknown): ApiError | undefined {
       return conflict('account_not_disabled');
     case 'KS049':
       return badRequest('confirmation_mismatch');
+    case 'KS050': // migration 0032: group mapping is on and the provider sets this account's role
+      return conflict('role_set_by_provider');
     case 'KS030': // the one answer for every bad link (see accept_invitation)
       return notFound('invalid_link');
     case 'KS011':

@@ -29,6 +29,11 @@ export const SECRET_QUERY_PARAMS = [
   'client_secret',
   'session_state',
   'invite',
+  // Step 56b: the passwords of "Set a local password" and the provider's groups travel in bodies and claims, never in a URL;
+  // here in case one ever does.
+  'currentpassword',
+  'newpassword',
+  'groups',
 ] as const;
 
 export const REDACTED = '[redacted]';

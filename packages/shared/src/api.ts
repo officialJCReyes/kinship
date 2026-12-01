@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { ACCOUNT_ERROR_CODES } from './accounts.js';
 import { SSO_ERROR_CODES } from './sso.js';
+import type { SuperAdminByGroup } from './sso.js';
 import type { PasswordChangeCode } from './accounts.js';
 import { BACKUP_ERROR_CODES } from './backup.js';
 import { MEDIA_ERROR_CODES } from './media.js';
@@ -79,6 +80,8 @@ export type UpdateMeRequest = Partial<UserSettings>;
 export interface MeResponse {
   user: AuthUser;
   treeName: string | null;
+  /** Only on GET /api/auth/me, for an SSO session whose groups say SuperAdmin before the account can be one (step 56b). */
+  superAdminByGroup?: SuperAdminByGroup;
 }
 
 export interface SetupStatus {
