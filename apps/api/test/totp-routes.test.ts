@@ -532,20 +532,26 @@ describe('replacing an authenticator (the database side of step 55c)', () => {
     const clock = { ms: T0 };
     const t = await install(clock);
     const { secret, cookie } = await enrol(t, clock);
-    // Start a replacement from the full session (55c's route will add the password and code checks in front of this).
+    // A full session can no longer start an enrolment without proof (migration 0031 closed the limit ADR 0043 recorded at 55c):
+    // a replacement starts only through begin_replacement, which spends a later step (55c's route checks the code first).
     const tokenHash = hashToken(cookie.split('=')[1]!);
     const replacement = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
-    const begun = await sql<{
+    const direct = await sql<{
       ok: boolean;
     }>`select kinship_auth.begin_enrolment(${tokenHash}, ${replacement}) as ok`.execute(t.db);
+    expect(direct.rows[0]?.ok).toBe(false);
+    const step = Math.floor(clock.ms / STEP_MS) + 5;
+    const begun = await sql<{
+      ok: boolean;
+    }>`select kinship_auth.begin_replacement(${tokenHash}, ${step}::bigint, null, ${replacement}) as ok`.execute(t.db);
     expect(begun.rows[0]?.ok).toBe(true);
     const row = await sql`select secret, pending_secret from user_totp`.execute(t.owner);
     expect(row.rows).toEqual([{ secret, pending_secret: replacement }]);
-    // Abandoned: the old authenticator still signs in.
+    // Abandoned: the old authenticator still signs in (a few minutes later: the steps up to the one spent are used).
+    clock.ms += 7 * STEP_MS;
     const pending = cookieHeader(await loginPending(t.app, 'marcus@hale.example'));
     expect(
-      (await post(t.app, '/api/auth/totp', { code: codeAt(secret, clock.ms + STEP_MS) }, { cookie: pending }))
-        .statusCode,
+      (await post(t.app, '/api/auth/totp', { code: codeAt(secret, clock.ms) }, { cookie: pending })).statusCode,
     ).toBe(200);
     // A Member's session may not start one.
     const member = cookieHeader(await login(t.app, 'elena@hale.example'));

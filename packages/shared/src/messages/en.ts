@@ -143,6 +143,34 @@ export const en = {
   'secure.adminHelp':
     'If the email does not arrive, an admin of your tree can make a set-password link for you. The person who runs the server can also set a new password.',
   'login.footer': 'KinShip {version}',
+  // Single sign-on (step 56, ADR 0044). {provider} is OIDC_PROVIDER_NAME.
+  'sso.button': 'Sign in with {provider}',
+  'sso.starting': 'Opening {provider}…',
+  'sso.localOff': 'Signing in with a KinShip password is switched off while single sign-on is on.',
+  'sso.continueInvite': 'Continue with {provider}',
+  'sso.inviteHelp':
+    'You accept this invitation by signing in with {provider}. Your KinShip account uses the email above.',
+  'sso.resetHandled':
+    'Sign-in is handled by {provider}. This link cannot set a KinShip password while single sign-on is on.',
+  'sso.forgot': 'Sign-in is handled by {provider}. To change your password, change it there.',
+  'sso.secureNext': 'To get back in, sign in with {provider}.',
+  'sso.passwordHandled': 'Your sign-in is handled by {provider}. Change your password there.',
+  'sso.setupDoneTitle': 'Your tree is ready',
+  'sso.setupDone':
+    'Your account and your tree are made. Single sign-on is on, so sign in with {provider} now, using the same email: {email}.',
+  'sso.setupBreakGlass':
+    'If you cannot sign in with {provider}, set OIDC_ENABLED=false in .env, restart KinShip, and sign in with the password you just chose.',
+  'sso.error.no_account': 'There is no KinShip account for you yet. Ask an admin for an invitation.',
+  'sso.error.email_not_verified': 'Your provider did not confirm your email. Ask an admin for an invitation.',
+  'sso.error.not_allowed': 'KinShip could not sign you in with this account. Ask an admin.',
+  'sso.error.invalid_invitation': 'This invitation does not work any more. Ask for a new one.',
+  'sso.error.identity_in_use':
+    'You already have a KinShip account. Sign in with {provider} instead of using the invitation.',
+  'sso.error.sso_failed': 'Signing in with {provider} did not work. Try again.',
+  'sso.error.sso_unavailable':
+    '{provider} cannot be reached right now. Try again later, or ask the person who runs KinShip.',
+  'sso.error.sso_expired': 'The sign-in took too long or was opened in another browser. Try again.',
+  'sso.error.sso_cancelled': 'The sign-in was cancelled at {provider}.',
   // Two-step sign-in (step 55, ADR 0043): the code step after the password, for a SuperAdmin.
   'totp.title': 'Two-step sign-in',
   'totp.codeIntro': 'Enter the 6-digit code from your authenticator app.',
@@ -1580,6 +1608,10 @@ export const en = {
   'error.invalid_update_setting': 'That setting must be on or off.',
   'error.version_mismatch': 'The web and the api are on different versions.',
   'error.invalid_version': 'That is not a version.',
+  'error.local_sign_in_disabled': 'Signing in with a KinShip password is switched off while single sign-on is on.',
+  'error.sso_session': 'You signed in with single sign-on: change your password at your provider.',
+  'error.sso_off': 'Single sign-on is not switched on.',
+  'error.sso_unavailable': 'The sign-in provider cannot be reached right now. Try again later.',
   'updates.version.nextCheck': 'Next check',
   'updates.banner.region': 'Update notice',
   'updates.backup.ago': '{age} ago',

@@ -21,6 +21,8 @@ import { reconcileFiles } from './backup/restore-files.js';
 import { mediaRowsExist, storedKeyIds } from './media/store.js';
 import { createSweeperJob } from './media/sweeper.js';
 import { createMailService } from './mail/outbox.js';
+import { createOidcService } from './auth/oidc.js';
+import { endSessionsExcept } from './auth/sso-store.js';
 
 function log(message: string): void {
   console.log(JSON.stringify({ level: 'info', time: Date.now(), msg: message }));
@@ -122,6 +124,16 @@ async function main(): Promise<void> {
       }),
     );
   }
+  // Sessions follow the switch (ADR 0044): with single sign-on on, every password session ends (pending ones too); with it off,
+  // every SSO session ends. A switch is never undone by a session left over from before it.
+  const ended = await endSessionsExcept(db, config.oidc.enabled ? 'oidc' : 'password');
+  if (ended > 0) {
+    log(
+      config.oidc.enabled
+        ? `single sign-on is on: ended ${ended} session(s) signed in with a password`
+        : `single sign-on is off: ended ${ended} session(s) signed in through the provider`,
+    );
+  }
   await prepareSetupToken(db, config.publicUrl, (text) => console.log(text));
   let stopCleanup = scheduleSessionCleanup(db, log);
   // Built-in backups: the schedule runs in this process. It needs a usable passphrase; without one it stays off (see above).
@@ -139,6 +151,27 @@ async function main(): Promise<void> {
   // The api's own periodic jobs share one runner: the backup schedule and the daily update check. The update check reads GitHub's
   // public release list through HTTPS_PROXY when that is set (ADR 0015), and sends nothing about this installation.
   const viaProxy = useProxyFromEnv();
+  // Single sign-on (ADR 0044). openid-client uses Node's fetch, which goes through HTTPS_PROXY once useProxyFromEnv() ran just
+  // above; a private certificate authority is trusted with NODE_EXTRA_CA_CERTS (INSTALL.md). The provider is looked up in the
+  // background: one that cannot be reached never stops the api, sign-in says so and the break glass is OIDC_ENABLED=false.
+  const oidc = config.oidc.enabled
+    ? createOidcService({ config: config.oidc, publicUrl: config.publicUrl, log: backupCtx.log })
+    : undefined;
+  if (oidc) {
+    log(
+      `single sign-on is on (${oidc.providerName}): local sign-in is off. Register this redirect URI at the provider: ${oidc.redirectUri}`,
+    );
+    if (config.publicUrl === 'http://localhost:8080') {
+      console.log(
+        JSON.stringify({
+          level: 'warn',
+          time: Date.now(),
+          msg: 'single sign-on is on but PUBLIC_URL is the default (http://localhost:8080): the redirect URI is probably wrong. Set PUBLIC_URL to the address people use.',
+        }),
+      );
+    }
+    oidc.warm();
+  }
   const checker = createUpdateChecker({ db: config.db, version: version.version, log: backupCtx.log, viaProxy });
   // The runner keeps each job's last error for the Deployment page, with every configured secret and the database host taken out.
   const jobs = createJobRunner(backupCtx.log, { secrets: secretTexts(config), hosts: [config.db.host] });
@@ -200,6 +233,7 @@ async function main(): Promise<void> {
     mail,
     jobs,
     publicUrl: config.publicUrl,
+    ...(oidc ? { oidc } : {}),
     updates: { checker, docs: loadBundledDocs() },
     sessions: { idleSeconds: config.sessionIdleSeconds, maxSeconds: config.sessionMaxSeconds },
   });

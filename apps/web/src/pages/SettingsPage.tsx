@@ -27,6 +27,7 @@ import { errorMessage } from '../lib/errors.js';
 import { displayName } from '../lib/names.js';
 import { passwordTrace } from '../lib/password-trace.js';
 import { useUpdateSettings } from '../lib/settings.js';
+import { useSso } from '../lib/auth-options.js';
 import { usePersonDetail } from '../people/queries.js';
 import { TwoStepCard } from './TwoStepCard.js';
 
@@ -162,6 +163,9 @@ function PasswordForm() {
 }
 
 function AccountCard({ user }: { user: AuthUser }) {
+  // Single sign-on (step 56): the password form is hidden (the api refuses it); the provider handles the password. The
+  // break-glass password and the Sign-in row's real method come with step 56c.
+  const sso = useSso();
   const person = usePersonDetail(user.personId ?? undefined);
   return (
     <Section title={t('settings.account')}>
@@ -189,7 +193,13 @@ function AccountCard({ user }: { user: AuthUser }) {
         <dt>{t('settings.account.password')}</dt>
         <dd>{passwordTrace(user.passwordChangedAt, user.passwordChangedVia)}</dd>
       </dl>
-      <PasswordForm />
+      {sso.providerName !== null ? (
+        <p className="muted" role="status">
+          {t('sso.passwordHandled', { provider: sso.providerName })}
+        </p>
+      ) : (
+        <PasswordForm />
+      )}
     </Section>
   );
 }

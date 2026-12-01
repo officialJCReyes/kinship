@@ -37,7 +37,8 @@ import { requestPasswordReset } from '../auth/links.js';
 import { generateLinkToken, generateSessionToken, hashToken } from '../auth/tokens.js';
 import { mailReady, queuePasswordChanged, queueReset, resetByEmailAvailable } from '../mail/flows.js';
 import { withUserTransaction } from '../request-context.js';
-import { isValidEmail, normalizeEmail, passwordGuards, retrySeconds, sleep } from './shared.js';
+import { sessionAuthMethod } from '../auth/sso-store.js';
+import { isValidEmail, LOCAL_SIGN_IN_DISABLED, normalizeEmail, passwordGuards, retrySeconds, sleep } from './shared.js';
 import type { RouteDeps } from './shared.js';
 
 export const SESSION_COOKIE = 'kinship_session';
@@ -111,6 +112,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       },
     },
     async (request, reply) => {
+      // Single sign-on is on: no local sign-in for anyone, before the limiters and before any database read (ADR 0044).
+      if (deps.ssoOnly()) return reply.code(403).send(LOCAL_SIGN_IN_DISABLED);
       const body = request.body as LoginRequest;
       const email = normalizeEmail(body.email);
       const ipKey = request.ip;
@@ -197,6 +200,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       const currentTokenHash = request.sessionTokenHash;
       if (!user || !currentTokenHash) return reply.code(401).send({ error: 'unauthenticated' });
       void reply.header('Cache-Control', 'no-store');
+      // A session signed in through the provider sets its break-glass password elsewhere (step 56b); with SSO on every
+      // session is one (password sessions end when the api starts).
+      if (deps.ssoOnly() || (await sessionAuthMethod(db, currentTokenHash)) === 'oidc') {
+        return reply.code(403).send({ error: 'sso_session' });
+      }
       const body = request.body as ChangePasswordRequest;
 
       const guards = passwordGuards(limiters, request, user.id);
@@ -243,7 +251,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
     async (_request, reply): Promise<AuthOptions> => {
       void reply.header('Cache-Control', 'no-store');
-      return { resetByEmail: resetByEmailAvailable({ mail: deps.flow.mail, sso: deps.ssoOnly() }) };
+      return {
+        resetByEmail: resetByEmailAvailable({ mail: deps.flow.mail, sso: deps.ssoOnly() }),
+        sso: deps.oidc ? { providerName: deps.oidc.providerName } : null,
+      };
     },
   );
 
@@ -265,6 +276,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       },
     },
     async (request, reply) => {
+      // Install-wide, so it says nothing about any address.
+      if (deps.ssoOnly()) return reply.code(403).send(LOCAL_SIGN_IN_DISABLED);
       const email = normalizeEmail((request.body as ResetRequest).email);
       const ip = request.ip;
       const log = request.log;

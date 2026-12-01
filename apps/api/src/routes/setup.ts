@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { parseUserSettings, SETTING_ERROR_CODES } from '@kinship/shared';
-import type { SetupCheckRequest, SetupRequest, UserSettings } from '@kinship/shared';
+import type { SetupCheckRequest, SetupRequest, SetupSignInWithProvider, UserSettings } from '@kinship/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { sql } from 'kysely';
 import {
@@ -182,6 +182,13 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
         throw error;
       }
 
+      // Single sign-on is on: the account and the tree are made, but no session starts (that would be a local sign-in while
+      // SSO is on). The person signs in with the provider using the same email, and the sign-in links to this account.
+      if (deps.oidc) {
+        return reply
+          .code(201)
+          .send({ signIn: 'sso', providerName: deps.oidc.providerName, email } satisfies SetupSignInWithProvider);
+      }
       const stage = await startSession(deps, request, reply, userId);
       // The first account is a SuperAdmin: the answer is { next: 'enrol' }, and the wizard ends on the enrolment page.
       return reply.code(201).send(await signedIn(db, userId, stage));

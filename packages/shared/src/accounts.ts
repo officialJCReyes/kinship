@@ -357,6 +357,11 @@ export interface ResetRequestAccepted {
 export interface AuthOptions {
   /** "Forgot password?" sends a reset email: email is set up and sign-in is not by single sign-on only. */
   resetByEmail: boolean;
+  /**
+   * Single sign-on (step 56, ADR 0044): while it is on, the only way in is "Sign in with <providerName>" and every password form
+   * is refused by the api. Null: local sign-in.
+   */
+  sso: { providerName: string } | null;
 }
 
 export interface AcceptLinkRequest {

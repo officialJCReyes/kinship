@@ -6,6 +6,7 @@ import * as api from '../api.js';
 import { Field } from '../components/Field.js';
 import { CardHeader } from '../components/LogoMark.js';
 import { t } from '../i18n.js';
+import { useSso } from '../lib/auth-options.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -17,6 +18,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * depends on what was typed alone.
  */
 export function ForgotPage() {
+  const sso = useSso();
   const [email, setEmail] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [sent, setSent] = useState(false);
@@ -32,6 +34,21 @@ export function ForgotPage() {
     setSent(true);
     window.setTimeout(() => confirmation.current?.focus(), 0);
   };
+
+  // Single sign-on is on (step 56): KinShip has no password to reset; the provider handles it.
+  if (sso.providerName !== null) {
+    return (
+      <section className="card narrow">
+        <CardHeader>
+          <h1>{t('forgot.title')}</h1>
+        </CardHeader>
+        <p role="status">{t('sso.forgot', { provider: sso.providerName })}</p>
+        <p className="small">
+          <Link to="/login">{t('forgot.back')}</Link>
+        </p>
+      </section>
+    );
+  }
 
   if (sent) {
     return (

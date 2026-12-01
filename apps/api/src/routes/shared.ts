@@ -5,6 +5,7 @@ import type { Limiters } from '../app.js';
 import { GuardSet } from '../auth/limiter.js';
 import type { Database } from '../db.js';
 import type { FlowDeps } from '../mail/flows.js';
+import type { OidcService } from '../auth/oidc.js';
 
 /** Tests only: hold a reset request's after-reply work at its start, and be told when it ends. */
 export interface ResetRequestHooks {
@@ -25,7 +26,9 @@ export interface RouteDeps {
   requestLimit: { max: number; timeWindow: string };
   /** Email (step 54): the mail service, if any, and PUBLIC_URL. */
   flow: FlowDeps;
-  /** Sign-in by single sign-on only (step 56): then "Forgot password?" sends nothing. */
+  /** Single sign-on (step 56, ADR 0044), when it is on. */
+  oidc: OidcService | undefined;
+  /** Sign-in by single sign-on only (step 56): every local password route is refused, and "Forgot password?" sends nothing. */
   ssoOnly: () => boolean;
   resetRequests?: ResetRequestHooks;
 }
@@ -64,3 +67,6 @@ export function passwordGuards(limiters: Limiters, request: FastifyRequest, user
     { limiter: limiters.passwordAccount, key: userId },
   ]);
 }
+
+/** The 403 for every local password route while single sign-on is on (ADR 0044). */
+export const LOCAL_SIGN_IN_DISABLED = { error: 'local_sign_in_disabled' } as const;

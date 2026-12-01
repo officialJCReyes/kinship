@@ -63,6 +63,31 @@ export type MailConfig =
       };
     };
 
+/** Which account role a provider group gives (step 56). */
+export type GroupRole = 'superadmin' | 'familyadmin' | 'member' | 'user';
+
+/**
+ * Single sign-on with OpenID Connect (step 56, ADR 0044). Settings live only in the environment; the client secret is a secret:
+ * never logged, never in the database or the API. `enabled: false` is the default and the break glass: local sign-in works.
+ */
+export type OidcConfig =
+  | { enabled: false }
+  | {
+      enabled: true;
+      /** OIDC_ISSUER_URL, HTTPS only, exactly as written (the provider's discovery document must name the same issuer). */
+      issuer: string;
+      clientId: string;
+      clientSecret: string;
+      /** OIDC_PROVIDER_NAME: what the sign-in button says ("Sign in with ..."). */
+      providerName: string;
+      scopes: string[];
+      groupsClaim: string;
+      /** The group names (or IDs) for each role, compared exactly. Empty everywhere: group mapping is off. */
+      groups: Record<GroupRole, string[]>;
+      /** Group mapping is on when at least one group variable is set. */
+      mapping: boolean;
+    };
+
 export interface Config {
   /** Public address of the site, used in the first-run setup message. */
   publicUrl: string;
@@ -81,6 +106,7 @@ export interface Config {
   backup: BackupConfig;
   files: FilesConfig;
   mail: MailConfig;
+  oidc: OidcConfig;
 }
 
 export class ConfigError extends Error {
@@ -301,6 +327,90 @@ function mailConfig(env: Env, readFile: ReadFile): MailConfig {
   };
 }
 
+/**
+ * OIDC_ENABLED is on only for `true` (any case). Off, the other OIDC_ settings are not read at all, so they can stay in .env
+ * for the break glass. On, a missing issuer, client ID or secret stops the api: it never falls back to local sign-in by itself.
+ */
+function oidcConfig(env: Env, readFile: ReadFile, warn: (message: string) => void): OidcConfig {
+  const raw = (env.OIDC_ENABLED ?? '').trim();
+  if (raw.toLowerCase() !== 'true') {
+    if (raw !== '' && raw.toLowerCase() !== 'false') {
+      warn(`OIDC_ENABLED=${raw.slice(0, 20)} is not "true": single sign-on is off. Set OIDC_ENABLED=true or false.`);
+    }
+    return { enabled: false };
+  }
+  const way = 'or set OIDC_ENABLED=false to sign in with local accounts';
+  const issuerRaw = (env.OIDC_ISSUER_URL ?? '').trim();
+  const clientId = (env.OIDC_CLIENT_ID ?? '').trim();
+  const missing = [
+    issuerRaw === '' ? 'OIDC_ISSUER_URL' : null,
+    clientId === '' ? 'OIDC_CLIENT_ID' : null,
+    set(env, 'OIDC_CLIENT_SECRET') ? null : 'OIDC_CLIENT_SECRET (or OIDC_CLIENT_SECRET_FILE)',
+  ].filter((name): name is string => name !== null);
+  if (missing.length > 0) {
+    throw new ConfigError(`OIDC_ENABLED=true needs ${missing.join(', ')}: set them, ${way}`);
+  }
+  let issuer: URL;
+  try {
+    issuer = new URL(issuerRaw);
+  } catch {
+    throw new ConfigError(`OIDC_ISSUER_URL is not a valid address: set it, ${way}`);
+  }
+  if (
+    issuer.protocol !== 'https:' ||
+    issuer.username !== '' ||
+    issuer.password !== '' ||
+    issuer.search !== '' ||
+    issuer.hash !== ''
+  ) {
+    throw new ConfigError(
+      `OIDC_ISSUER_URL must be an https:// address with no user, query or fragment (the provider's issuer): set it, ${way}`,
+    );
+  }
+  const clientSecret = secret(env, 'OIDC_CLIENT_SECRET', readFile);
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(clientId) || clientId.length > 255) {
+    throw new ConfigError('OIDC_CLIENT_ID must be one line of at most 255 characters');
+  }
+  const providerName = (env.OIDC_PROVIDER_NAME ?? '').trim() || 'Single sign-on';
+  // eslint-disable-next-line no-control-regex
+  if (providerName.length > 60 || /[\u0000-\u001f\u007f<>]/.test(providerName)) {
+    throw new ConfigError('OIDC_PROVIDER_NAME must be one line of at most 60 characters, without < or >');
+  }
+  const scopes =
+    (env.OIDC_SCOPES ?? '').trim() === ''
+      ? ['openid', 'profile', 'email', 'groups']
+      : (env.OIDC_SCOPES ?? '').trim().split(/\s+/);
+  if (!scopes.includes('openid')) throw new ConfigError('OIDC_SCOPES must include openid');
+  if (scopes.some((scope) => !/^[\x21\x23-\x5b\x5d-\x7e]+$/.test(scope))) {
+    throw new ConfigError('OIDC_SCOPES must be scope names separated by spaces');
+  }
+  const groupsClaim = (env.OIDC_GROUPS_CLAIM ?? '').trim() || 'groups';
+  const list = (name: string) =>
+    (env[name] ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item !== '');
+  const groups: Record<GroupRole, string[]> = {
+    superadmin: list('OIDC_GROUP_SUPERADMIN'),
+    familyadmin: list('OIDC_GROUP_FAMILY_ADMIN'),
+    member: list('OIDC_GROUP_MEMBER'),
+    user: list('OIDC_GROUP_USER'),
+  };
+  return {
+    enabled: true,
+    // As written: the discovery document's issuer must match it exactly (a trailing slash included).
+    issuer: issuerRaw,
+    clientId,
+    clientSecret,
+    providerName,
+    scopes,
+    groupsClaim,
+    groups,
+    mapping: Object.values(groups).some((names) => names.length > 0),
+  };
+}
+
 function trustProxy(env: Env): TrustProxy {
   const raw = (env.TRUST_PROXY ?? '').trim();
   if (raw === '' || raw === 'false') return false;
@@ -332,7 +442,12 @@ function roleName(env: Env, name: string, fallback: string): string {
   return value;
 }
 
-export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => readFileSync(p, 'utf8')): Config {
+export function loadConfig(
+  env: Env = process.env,
+  readFile: ReadFile = (p) => readFileSync(p, 'utf8'),
+  warn: (message: string) => void = (message) =>
+    console.log(JSON.stringify({ level: 'warn', time: Date.now(), msg: message })),
+): Config {
   const logLevel = str(env, 'LOG_LEVEL', 'info');
   if (!LOG_LEVELS.includes(logLevel)) {
     throw new ConfigError(`LOG_LEVEL must be one of: ${LOG_LEVELS.join(', ')}`);
@@ -378,6 +493,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     backup: backupConfig(env, readFile),
     files: filesConfig(env, readFile),
     mail: mailConfig(env, readFile),
+    oidc: oidcConfig(env, readFile, warn),
   };
 }
 
@@ -395,6 +511,7 @@ export function scrubSecretsFromEnv(env: Record<string, string | undefined> = pr
     'FILE_ENCRYPTION_KEY',
     'RESEND_API_KEY',
     'SMTP_PASSWORD',
+    'OIDC_CLIENT_SECRET',
   ]) {
     delete env[name];
     delete env[`${name}_FILE`];
@@ -418,6 +535,11 @@ export function secretTexts(config: Config): string[] {
   if (config.mail.provider === 'resend') add(secretForms({ key: config.mail.resendApiKey }));
   if (config.mail.provider === 'smtp') {
     add(secretForms({ user: config.mail.smtp.user, password: config.mail.smtp.password }));
+  }
+  // The client secret as written, base64, and as a client_secret_basic Authorization value (client ID and secret).
+  if (config.oidc.enabled) {
+    add(secretForms({ key: config.oidc.clientSecret }));
+    add(secretForms({ key: `${config.oidc.clientId}:${config.oidc.clientSecret}` }));
   }
   return [...forms].sort((a, b) => b.length - a.length);
 }

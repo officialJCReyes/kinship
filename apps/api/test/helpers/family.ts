@@ -139,10 +139,17 @@ export type Json = Record<string, any>;
 export type Who = AccountKey | 'anonymous';
 
 /** Signs everyone in once; returns a function that sends a request as one of them. */
-export async function signInAll(app: FastifyInstance, family: Family) {
+export async function signInAll(
+  app: FastifyInstance,
+  family: Family,
+  /** How to sign one account in (its Cookie header). Default: the password. */
+  signIn?: (account: { id: string; email: string }) => Promise<string>,
+) {
   const cookies = {} as Record<AccountKey, string>;
   for (const key of ACCOUNTS) {
-    cookies[key] = cookieHeader(await login(app, family.account[key].email));
+    cookies[key] = signIn
+      ? await signIn(family.account[key])
+      : cookieHeader(await login(app, family.account[key].email));
   }
   return async function as(
     who: Who,

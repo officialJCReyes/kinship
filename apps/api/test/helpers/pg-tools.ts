@@ -67,6 +67,7 @@ export function testConfig(test: TestDatabase, dir: string, passphrase: string |
     backup: { enabled: true, dir, passphrase, skipSafetyCopy: false },
     files: { dir: `${dir}-files`, key: undefined },
     mail: { provider: 'off' },
+    oidc: { enabled: false },
   };
 }
 

@@ -21,6 +21,8 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes, SESSION_COOKIE, setSessionCookie } from './routes/auth.js';
 import { registerLabelRoutes } from './routes/labels.js';
 import { registerLinkRoutes } from './routes/links.js';
+import { registerOidcRoutes } from './routes/oidc.js';
+import type { OidcService } from './auth/oidc.js';
 import { registerTotpRoutes } from './routes/totp.js';
 import { registerPeopleRoutes } from './routes/people.js';
 import { sleep } from './routes/shared.js';
@@ -77,10 +79,10 @@ export interface AppOptions {
   /** PUBLIC_URL: what links in emails start with (default http://localhost:8080). */
   publicUrl?: string;
   /**
-   * Is sign-in by single sign-on only? Then "Forgot password?" sends nothing (step 56 passes its OIDC setting; until then it
-   * is always false).
+   * Single sign-on (step 56, ADR 0044). Given: SSO is on, the only way in is the provider, and every local password route
+   * (sign-in, invitation and set-password links, "Forgot password?", admin set-password links) is refused. Undefined: off.
    */
-  ssoOnly?: () => boolean;
+  oidc?: OidcService;
   /** Tests: hold the work a reset request does after its reply, and see when it ends. */
   resetRequests?: ResetRequestHooks;
   /** Connected as the app role. */
@@ -151,6 +153,8 @@ export interface Limiters {
   totpAccount: FailureLimiter;
   /** Wrong first codes while setting up an authenticator, per session (5 in 15 minutes): blocks that session only. */
   enrolSession: FailureLimiter;
+  /** Single sign-on starts per IP address (30 in 15 minutes, every start counts): blocks. Keeps the flow store bounded per address. */
+  oidcStartIp: FailureLimiter;
 }
 
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
@@ -203,6 +207,7 @@ export function createLimiters(now?: () => number): Limiters {
     totpPair: new FailureLimiter({ maxFailures: 5, windowMs: FIFTEEN_MINUTES, maxKeys: PAIR_KEYS, ...clock }),
     totpAccount: new FailureLimiter({ maxFailures: 10, windowMs: ONE_HOUR, ...clock }),
     enrolSession: new FailureLimiter({ maxFailures: 5, windowMs: FIFTEEN_MINUTES, ...clock }),
+    oidcStartIp: new FailureLimiter({ maxFailures: 30, windowMs: FIFTEEN_MINUTES, maxKeys: PAIR_KEYS, ...clock }),
   };
 }
 
@@ -392,7 +397,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
     pause,
     requestLimit,
     flow,
-    ssoOnly: options.ssoOnly ?? (() => false),
+    oidc: options.oidc,
+    ssoOnly: () => options.oidc !== undefined,
     ...(options.resetRequests ? { resetRequests: options.resetRequests } : {}),
   };
   void app.register(async (routes) => {
@@ -406,6 +412,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
   // Own scope: the links routes set their own hooks (never cached).
   void app.register(async (routes) => {
     registerLinkRoutes(routes, deps);
+  });
+  // Own scope: single sign-on (never cached).
+  void app.register(async (routes) => {
+    registerOidcRoutes(routes, deps);
   });
 
   // People, relationships and the tree: everything here needs a signed-in account.
@@ -422,7 +432,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
       },
     };
     // Own scope: the admin routes add an admin-only check and "never cache" to every route registered with them.
-    void routes.register(async (admin) => registerAdminRoutes(admin, limit, flow));
+    void routes.register(async (admin) => registerAdminRoutes(admin, limit, flow, deps.ssoOnly));
     // Own scope: SuperAdmin only, never cached.
     void routes.register(async (backups) =>
       registerBackupRoutes(backups, limit, { db, limiters, failureDelayMs, pause }, options.backups),
