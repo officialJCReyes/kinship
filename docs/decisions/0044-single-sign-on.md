@@ -1,15 +1,17 @@
 # 0044. Single sign-on with OpenID Connect
 
 - Status: **Accepted, in progress** (JC, step 56: phase 1 report, answers and conditions in the step 56 prompts; 56a built
-  2026-11-30; 56b group roles and the SSO side of the break glass, and 56c the screens and the e2e stack, still to come)
+  2026-11-30; 56b, group roles and the SSO side of the break glass, built 2026-12-01; 56c, the screens and the e2e stack,
+  still to come)
 - Date: 2026-11-30
 - Amends: [0043 Two-step sign-in](0043-two-step-sign-in.md) (an SSO sign-in is never asked for a code; the 55c limit on
   `begin_enrolment` is closed), [0020 Link an account to a person](0020-link-account-to-person.md) (its SSO line),
   [0003 Accounts and sessions](0003-accounts-and-sessions.md) (sessions get a sign-in method; `users.password_hash` may be
   NULL)
 - Design: `design/kinship-sso-oidc.md` (Nov 18). Where this ADR and that doc differ, this ADR records what was built and why.
-- Migration: 0031 (`user_identities`, `account_events`, `sessions.auth_method` and `sso_group_roles`, `users.password_hash`
-  nullable, the SSO functions)
+- Migrations: 0031 (`user_identities`, `account_events`, `sessions.auth_method` and `sso_group_roles`, `users.password_hash`
+  nullable, the SSO functions); 0032 (functions only: `sso_account_flags`, `change_account_role` refusing a provider-set
+  role, `account_events_page` in place of `account_events_recent`)
 
 ## Context
 
@@ -134,8 +136,10 @@ every role**. The break glass is `OIDC_ENABLED=false` and a restart.
   authenticator** works as before (it never called `begin_enrolment`; its confirm still goes through `confirm_enrolment`,
   which accepts a full session as 0029 wrote it).
 
-### Group roles and the SuperAdmin rule (SQL in 0031, routes in 56b)
-0031 holds the SQL whole, so 56b adds no migration:
+### Group roles and the SuperAdmin rule (step 56b)
+- Group mapping is on when at least one `OIDC_GROUP_*` is set. The callback turns the groups claim (ID token, else userinfo;
+  a list or one string) into the roles whose names it contains (`groupRolesFor`) and passes them to `sso_sign_in`; mapping
+  off passes none and the role is never touched.
 - Groups map to roles by exact, case-sensitive names (`OIDC_GROUP_*`); **the highest role wins**; nobody gets less than
   User. The roles the groups gave are stored on the identity (`group_roles`) and on the session (`sso_group_roles`).
 - **SuperAdmin by group** only for an account that is a SuperAdmin already, or has a local password **and** a live
@@ -148,13 +152,55 @@ every role**. The break glass is `OIDC_ENABLED=false` and a restart.
 - **Promotion at authenticator setup** (`sso_confirm_totp_setup`): at once, in the confirm transaction, but **only from the
   groups of the same session's sign-in** (`sessions.sso_group_roles`), so a stored `group_roles` that is up to 24 hours old
   never promotes; a test shows a stored SuperAdmin group without it on the session promotes nobody.
-- `sso_set_local_password` (an SSO session; 56b asks for the current password only when the account has one, with the
-  password limiters), `sso_account_state`, `sso_begin_totp_setup`, `sso_pending_totp_setup`.
+- **The kept-role warning.** `sso_sign_in` writes the event; it returns only the outcome, so the api reads the role back
+  after the sign-in and compares it with the highest role the groups give. Higher than the groups: one warning, "the role was
+  kept higher than the groups give (the last SuperAdmin, or held at the first link)", with the two roles and nothing else
+  (no email, no group name). **The log cannot tell the last-SuperAdmin keep from the first-link hold**; the account events
+  can. Lower than the groups because the groups say SuperAdmin: an info line that it waits for a local password and an
+  authenticator.
+- **"Set by provider".** While mapping is on, an account with an identity of the configured issuer has its role set by the
+  groups: `GET /api/admin/accounts` gives it `roleSetByProvider: true` and `allowedRoles: []`, and
+  `PATCH /api/admin/accounts/:id/role` answers **409 `role_set_by_provider`** (SQLSTATE KS050). The refusal is decided in
+  `change_account_role` itself, in the role change's transaction and under the last-SuperAdmin lock every SSO sign-in also
+  takes, so an identity linked at the same moment cannot slip past. The api tells the function that mapping is on with the
+  transaction-local setting `kinship.sso_role_issuer` (the configured issuer); unset, the function is exactly the one before
+  (mapping off, and the 0.3.0 app). Checks that come first still answer first: yourself (403), the hierarchy (403).
+- The listing also carries `signIn` (`sso` with an identity of the configured issuer, else `local`; null for an
+  invitation), `localOnly` (SSO on and no identity) and `hasLocalPassword`, from `sso_account_flags(issuer)`: booleans only,
+  the password flag for a SuperAdmin asking (a Family Admin gets null), anyone else KS010.
+- **`superAdminByGroup`** on `GET /api/auth/me`: for an SSO session whose groups say SuperAdmin while the account is not one,
+  `{ missing: ['localPassword', 'authenticator'] }` (what is still needed). Absent otherwise.
+
+### The SSO side of the break glass (step 56b)
+- **`POST /api/auth/local-password`** (`{ currentPassword?, newPassword }`), from an `oidc` session only (otherwise 403
+  `sso_session_required`; a password session uses Change password). The current password is asked only when the account has
+  one; wrong ones count against the Change-password limiters (`passwordGuards`). It sends the "password changed" notice,
+  clears a secure-link lock, retires open set-password links (`sso_set_local_password`) and ends no session. The password
+  cannot be used while SSO is on.
+- **`POST /api/auth/totp/setup`** and **`/setup/confirm`**, from an `oidc` session only: a local password first (403
+  `local_password_required`), then only for a SuperAdmin or an account whose groups at THIS sign-in say SuperAdmin, with no
+  authenticator yet (403 otherwise; a new one goes through My settings → Set up a new authenticator). Wrong codes count per
+  session (`enrolSession`, 5 in 15 minutes, no switch); the ten recovery codes are shown once; the session gets a new token
+  and keeps its 24-hour cap; the promotion happens at once in the confirm transaction, only from `sessions.sso_group_roles`.
+  The code confirmed at setup is the last step used, so the same code is refused at the break-glass sign-in.
+- **Routes that ask for the password again** (a backup download ticket, an in-app restore) keep asking. An SSO account with
+  no local password gets **403 `local_password_required`** before any limiter counts, with the message "You signed in with
+  single sign-on and have no KinShip password yet. Set one in My settings → Account first." (`error.local_password_required`,
+  ready for 56c's screens).
+
+### Unlink
+`DELETE /api/admin/accounts/:id/identity`: SuperAdmin only, never your own account (403 `self_not_allowed`), 404
+`identity_not_found` when there is no identity of the configured issuer, 404 `sso_off` while SSO is off. The identity goes,
+the account's SSO sessions end, `identity_unlinked` is written. There is no hand-link: the next SSO sign-in links again by
+verified email (a first link, so a lowered role is held once more), or the person is invited.
 
 ### account_events
 - What the provider changed: `identity_linked`, `identity_unlinked`, `role_changed_by_provider`, `role_lowering_held`,
-  `role_kept_last_superadmin`, `superadmin_granted`. Read only through `kinship_auth.account_events_recent(limit)`
-  (SuperAdmin; KS010 otherwise). Kept **one year** (the hourly clean-up), deleted with the account, carried in backups.
+  `role_kept_last_superadmin`, `superadmin_granted`. Read only through `kinship_auth.account_events_page(limit,
+  before_at, before_id)` (SuperAdmin; KS010 otherwise): newest first, the id breaking ties, at most 200 a page, a keyset
+  cursor so no row is skipped or repeated. `GET /api/admin/account-events?limit=&before=` (SuperAdmin; `limit` 1 to 199,
+  default 50) answers `{ events, next }`; `next` carries the last row's time as the database printed it (microseconds) and
+  its id. Kept **one year** (the hourly clean-up), deleted with the account, carried in backups.
 - It replaces the SSO doc's "change history", which does not exist.
 
 ### Settings
@@ -170,7 +216,8 @@ A default `PUBLIC_URL` with SSO on logs a warning.
 ### What is logged
 Never a code, state, nonce, token, the flow cookie or the session token. `state`, `nonce`, `code_verifier`, `id_token`,
 `access_token`, `refresh_token`, `client_secret`, `session_state` and `invite` joined the redacted query parameters (`code`
-was there); a test greps the log of a whole round trip. Failures are logged by class and OAuth error code only.
+was there), and in 56b `currentpassword`, `newpassword` and `groups`; a test greps the log of a whole round trip, and one
+the log of a group sign-in for the email and the group names. Failures are logged by class and OAuth error code only.
 
 ### Tests and CI
 - API: an in-process mock provider (`test/helpers/mock-oidc.ts`, `jose`, RS256) behind an injected `fetch`. The e2e SSO
@@ -185,9 +232,6 @@ was there); a test greps the log of a whole round trip. Failures are logged by c
 - An email match trusts the provider: INSTALL.md says so in a warning.
 
 ## Follow-ups
-- 56b: group mapping in the callback, the SuperAdmin rule and holds in the routes, `POST /api/auth/local-password`,
-  `POST /api/auth/totp/setup` and `/setup/confirm` for SSO sessions, `superAdminByGroup` on `me`, the 409
-  `role_set_by_provider` in Users.
 - 56c: Admin → Sign-in & SSO (Test discovery, events, break-glass steps), Users columns and markers, Unlink, My settings
   cards, the Deployment card, the e2e SSO stack, the invitation email's SSO wording.
 - Single logout: later (decided).

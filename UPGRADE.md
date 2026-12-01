@@ -4,14 +4,15 @@ Notes for upgrading from one release to the next, newest first. Read the section
 
 ## Unreleased (will become 0.4.0)
 
-### Single sign-on, optional (migration 0031)
+### Single sign-on, optional (migrations 0031 and 0032)
 
 0.4.0 can sign people in with an OpenID Connect provider (see "Single sign-on" in INSTALL.md). **Nothing changes unless you set `OIDC_ENABLED=true`**: without it everyone signs in with their password as before, and the new `.env.example` lines are commented out.
 
 - **If you switch it on**, signing in with a KinShip password is off for everyone, and everyone signed in with a password is signed out when the api starts. Read the email-trust warning in INSTALL.md first, and keep a SuperAdmin password and authenticator: `OIDC_ENABLED=false` and a restart is the way back in.
+- **With group roles** (any `OIDC_GROUP_*` line set), the provider's groups set the role of every account linked to it, at each sign-in; read "Group roles" in INSTALL.md first. Without those lines, roles stay managed in KinShip.
 - **Restoring a backup from before 0.4.0** brings back no provider links; each person is linked again by verified email at their first sign-in through the provider.
 
-Migration 0031 only adds: two tables (`user_identities`, a person's link to the provider, and `account_events`, what the provider changed, kept a year), how each session was signed in (`sessions.auth_method`; every session at the upgrade is a password one), and database functions. One column becomes optional: `users.password_hash`, since an account made through the provider has no KinShip password. No row changes. Two internal functions change: a session that is already signed in can no longer start setting up an authenticator without a code (only **My settings → Set up a new authenticator** can, which asks for one), and the sessions of a new SuperAdmin made through the provider are not sent to the code step. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0031.tar.enc` from 0.3.0).
+Migration 0031 only adds: two tables (`user_identities`, a person's link to the provider, and `account_events`, what the provider changed, kept a year), how each session was signed in (`sessions.auth_method`; every session at the upgrade is a password one), and database functions. One column becomes optional: `users.password_hash`, since an account made through the provider has no KinShip password. No row changes. Two internal functions change: a session that is already signed in can no longer start setting up an authenticator without a code (only **My settings → Set up a new authenticator** can, which asks for one), and the sessions of a new SuperAdmin made through the provider are not sent to the code step. Migration 0032 only adds database functions (for Admin → Users and the provider's change list) and changes one: with group roles on, an admin cannot change the role of an account the provider's groups set. Without group roles it works exactly as before. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0032.tar.enc` from 0.3.0).
 
 ### Two-step sign-in for every SuperAdmin: set it up straight after upgrading (migrations 0029 and 0030)
 
@@ -23,7 +24,7 @@ From 0.4.0 every SuperAdmin signs in with their password **and** a 6-digit code 
 - **Restoring a backup from before 0.4.0** brings its SuperAdmins back without two-step sign-in; they set it up again at their next sign-in.
 - **The authenticator secrets are stored in the database**, like the password hashes (ADR 0043 explains why). KinShip's backups are encrypted; a database dump you make by hand is not, so protect it like your `.env`.
 
-Migration 0029 only adds: two tables (`user_totp`, `user_recovery_codes`), a `stage` for each session, and new database functions. It also removes an old form of an internal email function that nothing has used since 0028 (#302). Migration 0030 only adds database functions, for **My settings → Two-step sign-in** (new recovery codes, and setting up a new authenticator without losing the old one until the new one works). To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (see the 0031 section above for its name).
+Migration 0029 only adds: two tables (`user_totp`, `user_recovery_codes`), a `stage` for each session, and new database functions. It also removes an old form of an internal email function that nothing has used since 0028 (#302). Migration 0030 only adds database functions, for **My settings → Two-step sign-in** (new recovery codes, and setting up a new authenticator without losing the old one until the new one works). To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (see the single sign-on section above for its name).
 
 ### Database: migration 0028 adds what the email flows need (nothing to do)
 
@@ -68,7 +69,7 @@ An empty result means nothing was kept aside. For each row that is there, open t
 docker compose exec db psql -U kinship -d kinship -c "DELETE FROM people_surname_particle_leftover WHERE person_id = '<id>';"
 ```
 
-The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0031.tar.enc` from 0.3.0); it still holds both columns.
+The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0032.tar.enc` from 0.3.0); it still holds both columns.
 
 ## 0.3.0
 
