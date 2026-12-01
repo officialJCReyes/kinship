@@ -119,7 +119,7 @@ test('Storage & email shows Photos and files and the SMTP email set-up, sends a 
   // The Photos and files card moved to Storage & email.
   await expect(page.getByRole('region', { name: 'Photos and files' })).toHaveCount(0);
   const tabs = page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link');
-  await expect(tabs).toHaveText(['Users', 'Storage & email', 'Emails', 'Backups', 'Updates']);
+  await expect(tabs).toHaveText(['Users', 'Storage & email', 'Emails', 'Backups', 'Sign-in & SSO', 'Updates']);
   await tabs.filter({ hasText: 'Storage & email' }).click();
   await expect(page).toHaveURL(/\/admin\/storage$/);
   await expect(page.getByRole('heading', { name: 'Storage & email', level: 1 })).toBeVisible();
