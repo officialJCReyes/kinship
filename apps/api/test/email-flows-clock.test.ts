@@ -21,8 +21,14 @@ describe.each(CLOCKS)('with %s', (_name, offsetMs) => {
   // The api's clock: the real time moved by a year. The database's now() is the real time.
   const apiNow = () => new Date(Date.now() + offsetMs);
 
+  // The reset request answers first and does its work after the reply. The tests wait for that work itself (the app's
+  // resetRequests.track hook), never a fixed time: a 100 ms sleep lost the race under the load of the whole suite (#310's
+  // run: the link was not written yet, so the expiry read 0 at the first assertion below).
+  const works: Promise<void>[] = [];
+  const drained = () => Promise.all(works.splice(0));
+
   beforeAll(async () => {
-    s = await flowSetup({ now: apiNow });
+    s = await flowSetup({ now: apiNow, app: { resetRequests: { track: (work) => void works.push(work) } } });
   }, 90_000);
   afterAll(() => s.close());
   beforeEach(async () => {
@@ -117,7 +123,7 @@ describe.each(CLOCKS)('with %s', (_name, offsetMs) => {
   it('sends an emailed reset that lasts 1 hour by the database’s clock, and cancels it once it has expired', async () => {
     s.mail.pause();
     await ask('member@example.com');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await drained();
     const left =
       (
         await sql<{ left: number }>`
@@ -132,7 +138,7 @@ describe.each(CLOCKS)('with %s', (_name, offsetMs) => {
 
     s.mail.pause();
     await ask('unlinked@example.com');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await drained();
     await sql`update account_links set expires_at = now() - interval '1 second'
                where kind = 'reset' and accepted_at is null and revoked_at is null`.execute(s.t.owner);
     s.mail.resume();
