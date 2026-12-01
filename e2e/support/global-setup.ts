@@ -31,6 +31,6 @@ export default async function globalSetup(): Promise<void> {
     cert: certificates.cert,
     redirectUri: SSO_REDIRECT_URI,
   });
-  startSsoStack(certificates.caFile);
+  await startSsoStack(certificates.caFile);
   process.env['E2E_SSO_SETUP_TOKEN'] = readSsoSetupToken();
 }

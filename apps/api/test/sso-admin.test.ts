@@ -311,6 +311,8 @@ describe('the invitation email while single sign-on is on', () => {
     try {
       const id = await insertUser(t.owner, { email: 'marcus@hale.example', role: 'superadmin' });
       const cookie = await oidcSessionCookie(t.owner, id);
+      // Held in the outbox: a message that went out keeps no body (migration 0026), and the sender may be quicker than this test.
+      mail.pause();
       const sent = await t.app.inject({
         method: 'POST',
         url: '/api/admin/invitations',

@@ -59,6 +59,7 @@ test('an admin invites a Member linked to a person, and copies the link', async 
     'Storage & email',
     'Emails',
     'Backups',
+    'Sign-in & SSO',
     'Updates',
   ]);
 

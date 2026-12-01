@@ -8,7 +8,7 @@
 // CA:TRUE, keyCertSign) and a server certificate for oidc.test signed by it (subjectAltName DNS:oidc.test, serverAuth). The
 // CA certificate is mounted into the api container and named by NODE_EXTRA_CA_CERTS, the same way INSTALL.md tells a
 // private-CA install to do it. Nothing of it is kept after the run.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -124,6 +124,30 @@ function compose(args: string[], options: { allowFailure?: boolean } = {}): stri
   return result.stdout + (result.status !== 0 ? result.stderr : '');
 }
 
+/**
+ * `docker compose up` WITHOUT blocking this process: the mock provider runs on this process's event loop, and the api asks it
+ * for the discovery document while it starts. A synchronous spawn froze the provider for the whole start, so the api's first
+ * discovery timed out and it kept "unreachable" for a minute (the first CI run of step 56c).
+ */
+function composeAsync(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'docker',
+      ['compose', '--project-name', SSO_PROJECT, '--project-directory', SSO_WORK_DIR, ...args],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    let output = '';
+    child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')));
+    child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')));
+    child.on('error', reject);
+    child.on('close', (code) =>
+      code === 0 ? resolve() : reject(new Error(`docker compose (sso) ${args.join(' ')} failed:\n${output}`)),
+    );
+  });
+}
+
 /** Clears the work folder (call before makeTestCertificates). */
 export function resetSsoWorkDir(): void {
   compose(['down', '--volumes', '--remove-orphans'], { allowFailure: true });
@@ -135,7 +159,7 @@ export function resetSsoWorkDir(): void {
  * Starts the SSO stack: SSO on, group mapping on, the mock provider as the issuer, the test CA trusted. Email is off here
  * (invitations are shown once): the main stack's journeys cover email.
  */
-export function startSsoStack(caFile: string): void {
+export async function startSsoStack(caFile: string): Promise<void> {
   copyFileSync(join(REPO_ROOT, 'compose.yml'), join(SSO_WORK_DIR, 'compose.yml'));
   copyFileSync(caFile, join(SSO_WORK_DIR, 'ca.pem'));
   chmodSync(join(SSO_WORK_DIR, 'ca.pem'), 0o644);
@@ -183,7 +207,7 @@ export function startSsoStack(caFile: string): void {
       '',
     ].join('\n'),
   );
-  compose(['up', '-d', '--wait', '--wait-timeout', '240']);
+  await composeAsync(['up', '-d', '--wait', '--wait-timeout', '240']);
   ssoDbExec(
     `insert into app_settings (key, value) values ('updates.check', 'false'::jsonb) on conflict (key) do update set value = excluded.value`,
   );
