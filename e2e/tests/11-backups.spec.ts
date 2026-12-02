@@ -230,7 +230,8 @@ test('Emails lists the templates, previews the invitation in a sandboxed frame, 
   await expect(page).toHaveURL(/\/admin\/emails\/invitation$/);
   await expect(page.getByRole('heading', { name: 'Emails', level: 1 })).toBeVisible();
   const list = page.getByRole('region', { name: 'Email templates' });
-  await expect(list.getByRole('link')).toHaveCount(4);
+  // Four account and security emails, and the three birthday reminders (step 57b).
+  await expect(list.getByRole('link')).toHaveCount(7);
   await expect(
     list.getByRole('listitem').filter({ hasText: 'Weekly digest' }).getByText('Next', { exact: true }),
   ).toBeVisible();
