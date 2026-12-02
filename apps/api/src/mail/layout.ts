@@ -51,6 +51,8 @@ export interface MailDocument {
   nodes: MailNode[];
   /** Small print under the card. */
   footer: string[];
+  /** One link under the small print (a reminder's "My settings"). The address must start with PUBLIC_URL (render.ts checks it). */
+  footerLink?: { label: string; url: string } | undefined;
   /** PUBLIC_URL, without a trailing slash. */
   publicUrl: string;
 }
@@ -138,7 +140,10 @@ export function htmlOf(doc: MailDocument): string {
         (line) =>
           `<p style="margin:0 0 8px 0;font-family:${SANS};font-size:12px;line-height:18px;color:${COLORS.muted};text-align:center;">${lines(line)}</p>`,
       )
-      .join(''),
+      .join('') +
+      (doc.footerLink
+        ? `<p style="margin:0 0 8px 0;font-family:${SANS};font-size:12px;line-height:18px;color:${COLORS.muted};text-align:center;"><a href="${escapeHtml(doc.footerLink.url)}" style="color:${COLORS.header};text-decoration:underline;">${escapeHtml(doc.footerLink.label)}</a></p>`
+        : ''),
     `</td></tr></table>`,
     `</td></tr></table>`,
     '</body></html>',
@@ -166,5 +171,6 @@ function nodeText(node: MailNode): string[] {
 
 /** The plain-text part, from the same nodes. */
 export function textOf(doc: MailDocument): string {
-  return [...doc.nodes.flatMap(nodeText), '--', ...doc.footer].join('\n');
+  const link = doc.footerLink ? [`${doc.footerLink.label}: ${doc.footerLink.url}`] : [];
+  return [...doc.nodes.flatMap(nodeText), '--', ...doc.footer, ...link].join('\n');
 }

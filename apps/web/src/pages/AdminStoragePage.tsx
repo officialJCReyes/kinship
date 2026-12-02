@@ -11,6 +11,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import * as api from '../api.js';
 import { FilesCard, useFilesStatus } from '../admin/FilesCard.js';
+import { NotificationDefaultsCard } from '../admin/NotificationDefaultsCard.js';
 import { mailKey, TEST_POLL_FOR_MS, useMailStatus } from '../admin/mail.js';
 import { useSession } from '../auth.js';
 import { ErrorState, Loading } from '../components/States.js';
@@ -238,6 +239,7 @@ function StorageCards() {
     <div className="storage-columns">
       {files.data ? <FilesCard status={files.data} /> : null}
       <MailCard status={mail.data} onWaiting={setPolling} />
+      <NotificationDefaultsCard />
     </div>
   );
 }

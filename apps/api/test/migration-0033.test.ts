@@ -352,22 +352,74 @@ describe('the rules in 0033', () => {
     expect(other).toEqual({ notify_digest: null });
   });
 
-  it('prunes what is more than 90 days old, by the api’s clock, and only the owner may', async () => {
+  // The function takes the time from its caller and never reads now() itself, so moving what is passed moves everything it
+  // decides. The notification job passes the database's now() (notification-job.test.ts).
+  it.each([
+    ['at T0', '2026-12-02T12:00:00Z', '2026-09-02', '2026-09-03'],
+    ['a year before', '2025-12-02T12:00:00Z', '2025-09-02', '2025-09-03'],
+    ['a year after', '2027-12-02T12:00:00Z', '2027-09-02', '2027-09-03'],
+  ])('prunes what is more than 90 days old %s, by the time it is given', async (_name, now, outside, inside) => {
     const id = family.account.user.id;
     await sql`delete from notifications`.execute(test.owner);
-    const old = await put(id, family.person.leo, '2026-01-01T00:00:00Z', { date: '2026-09-01' });
-    const edge = await put(id, family.person.leo, '2026-01-01T00:00:00Z', { date: '2026-09-02' });
-    const recent = await put(id, family.person.leo, '2026-01-01T00:00:00Z', { date: '2026-12-01' });
-    // 90 days before 2026-12-01 is 2026-09-02: that day stays, the one before goes.
+    // 90 days before `now` is `inside`: that day stays, the one before goes. created_at plays no part.
+    await put(id, family.person.leo, '2026-01-01T00:00:00Z', { date: outside });
+    const edge = await put(id, family.person.leo, '2026-01-01T00:00:00Z', { date: inside });
+    const recent = await put(id, family.person.leo, '2026-01-01T00:00:00Z', { date: now.slice(0, 10) });
     const pruned = await sql<{
       n: number;
-    }>`select kinship_auth.prune_notifications('2026-12-01T12:00:00Z'::timestamptz) as n`.execute(test.owner);
+    }>`select kinship_auth.prune_notifications(${now}::timestamptz) as n`.execute(test.owner);
     expect(pruned.rows[0]!.n).toBe(1);
     const left = (await sql<{ id: string }>`select id from notifications`.execute(test.owner)).rows.map((r) => r.id);
     expect(left.sort()).toEqual([edge, recent].sort());
-    expect(left).not.toContain(old);
+  });
+
+  it('lets only the owner prune', async () => {
+    const id = family.account.user.id;
     await expect(asUser(id, (trx) => sql`select kinship_auth.prune_notifications(now())`.execute(trx))).rejects.toThrow(
       /permission denied/,
+    );
+  });
+
+  // Visibility only: this function holds no age rule (notification-rules.test.ts has that, for the one copy in shared).
+  it('answers "may this account be told of this person" as the account’s own read does, in every role', async () => {
+    const may = async (user: string, person: string) =>
+      (
+        await sql<{ ok: boolean }>`select kinship_auth.notification_can_see_person(${user}, ${person}) as ok`.execute(
+          test.owner,
+        )
+      ).rows[0]!.ok;
+    const add = async (birth: string | null, deceased = false) =>
+      (
+        await sql<{ id: string }>`
+          insert into people (given_name, surname, birth_date, deceased)
+          values ('Test', 'Hale', ${birth}, ${deceased}) returning id`.execute(test.owner)
+      ).rows[0]!.id;
+    const placeholder = (
+      await sql<{ id: string }>`
+        insert into people (given_name, surname, is_placeholder) values ('', '', true) returning id`.execute(test.owner)
+    ).rows[0]!.id;
+    const cases = {
+      noBirthYear: await add(null),
+      child: await add('2020'),
+      adult: await add('1970-12-02'),
+      deceased: family.person.walter,
+      placeholder,
+    };
+    for (const [account, { id }] of Object.entries(family.account)) {
+      const reads = await asUser(id, async (trx) =>
+        (await sql<{ id: string }>`select id from people where not is_placeholder`.execute(trx)).rows.map((r) => r.id),
+      );
+      for (const [name, person] of Object.entries(cases)) {
+        expect(await may(id, person), `${account}: ${name}`).toBe(reads.includes(person));
+      }
+      expect(await may(id, cases.placeholder), account).toBe(false);
+      expect(await may(id, cases.deceased), account).toBe(true);
+    }
+    const nobody = '00000000-0000-4000-8000-000000000000';
+    expect(await may(nobody, cases.adult)).toBe(false);
+    expect(await may(family.account.user.id, nobody)).toBe(false);
+    await sql`delete from people where id = any(${[cases.noBirthYear, cases.child, cases.adult, placeholder]}::uuid[])`.execute(
+      test.owner,
     );
   });
 });

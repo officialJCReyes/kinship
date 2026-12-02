@@ -3,7 +3,10 @@ import { buildApp } from './app.js';
 import { ConfigError, loadConfig, scrubSecretsFromEnv, secretTexts } from './config.js';
 import { passphraseProblem } from './backup/crypto.js';
 import { prepareSetupToken, scheduleSessionCleanup } from './auth/startup.js';
-import { createAppDb } from './db.js';
+import { createAppDb, createDb } from './db.js';
+import type { AnySchema } from './db.js';
+import { createNotificationJob } from './notifications/job.js';
+import { installTimeZone } from './notifications/settings.js';
 import { migrateWithSafetyCopy, SafetyCopyError } from './backup/upgrade.js';
 import { readVersion } from './version.js';
 import { backupHousekeeping, createScheduler } from './backup/scheduler.js';
@@ -188,6 +191,18 @@ async function main(): Promise<void> {
   // Email (ADR 0041): the outbox is sent by a job in this runner, and right away when something is queued (kick).
   const mail = createMailService({ config: config.mail, db: config.db, log: backupCtx.log });
   jobs.register(mail.job);
+  // Birthday and remembrance reminders (ADR 0045), as the owner role: only it may write notifications.
+  const reminderDb = createDb<AnySchema>(config.db, config.db.ownerUser, config.db.ownerPassword, 2);
+  const timeZone = installTimeZone(process.env['TZ']);
+  jobs.register(
+    createNotificationJob({
+      owner: () => reminderDb,
+      mail,
+      publicUrl: config.publicUrl,
+      installTimeZone: timeZone,
+      log: backupCtx.log,
+    }),
+  );
   log(
     config.mail.provider === 'off'
       ? 'email is not set up (no MAIL_PROVIDER, RESEND_API_KEY or SMTP_HOST); KinShip works as before, without sending email'
@@ -214,7 +229,10 @@ async function main(): Promise<void> {
       mail.resume();
       stopCleanup = scheduleSessionCleanup(db, log);
     },
-    closePool: () => db.destroy(),
+    closePool: async () => {
+      await reminderDb.destroy();
+      await db.destroy();
+    },
     closeIdle: () => holder.app?.server.closeIdleConnections(),
     exit: (code) => {
       // Let the last log lines and the answer to the page's poll go out, then end the process.
@@ -232,6 +250,7 @@ async function main(): Promise<void> {
     files,
     mail,
     jobs,
+    installTimeZone: timeZone,
     publicUrl: config.publicUrl,
     ...(oidc ? { oidc } : {}),
     ssoAdmin: { config: config.oidc, secrets: secretTexts(config) },
@@ -247,6 +266,7 @@ async function main(): Promise<void> {
     stopCleanup();
     await app.close();
     await mail.close();
+    await reminderDb.destroy();
     await db.destroy();
     process.exit(0);
   };

@@ -6,6 +6,8 @@ import type { MailTemplateId, MailTemplateProblem } from '@kinship/shared';
 import { checkField, normaliseLines } from '../placeholders.js';
 import { describeFields } from '../render.js';
 import type { TemplateDef } from '../render.js';
+import { birthdayToday, birthdayTomorrow, birthdayWeek } from './birthday.js';
+import type { BirthdayParams, BirthdayPerson, BirthdayWeekParams } from './birthday.js';
 import { invitation } from './invitation.js';
 import type { InvitationParams } from './invitation.js';
 import { passwordChanged } from './password-changed.js';
@@ -15,13 +17,24 @@ import type { PasswordResetParams } from './password-reset.js';
 import { testEmail } from './test.js';
 import type { TestParams } from './test.js';
 
-export type { InvitationParams, PasswordChangedParams, PasswordResetParams, TestParams };
+export type {
+  BirthdayParams,
+  BirthdayPerson,
+  BirthdayWeekParams,
+  InvitationParams,
+  PasswordChangedParams,
+  PasswordResetParams,
+  TestParams,
+};
 
 /** What each template needs from its caller. */
 export interface TemplateParams {
   invitation: InvitationParams;
   password_reset: PasswordResetParams;
   password_changed: PasswordChangedParams;
+  birthday_today: BirthdayParams;
+  birthday_tomorrow: BirthdayParams;
+  birthday_week: BirthdayWeekParams;
   test: TestParams;
 }
 
@@ -29,6 +42,9 @@ export const TEMPLATES: { readonly [K in MailTemplateId]: TemplateDef<TemplatePa
   invitation,
   password_reset: passwordReset,
   password_changed: passwordChanged,
+  birthday_today: birthdayToday,
+  birthday_tomorrow: birthdayTomorrow,
+  birthday_week: birthdayWeek,
   test: testEmail,
 };
 

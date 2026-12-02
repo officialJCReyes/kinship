@@ -6,9 +6,15 @@
 // notice with its two buttons and What's changing, and one polite announcement when something new arrives. Fictional Hale family.
 import type { NotificationItem, NotificationsResponse } from '@kinship/shared';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALICE, calls, ME, mockApi, renderApp, signedIn } from './helpers.js';
 import type { MockRoute } from './helpers.js';
+
+// "Today" is the day of the items below: the words for a birthday depend on it. Only Date is faked, so waiting still works.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 20, 12));
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -76,7 +82,7 @@ describe('the panel', () => {
   it('opens as a disclosure, writes each item from ids and dates, and closes with Escape and gives the focus back', async () => {
     app({
       'GET /api/notifications?limit=10': feed([
-        item(3, { lead: '1d', years: 68, person: person('p-daniel', 'Daniel') }),
+        item(3, { lead: '1d', occurrenceDate: '2026-12-21', years: 68, person: person('p-daniel', 'Daniel') }),
         item(2, { lead: '1w', occurrenceDate: '2026-12-27' }),
         item(1, { kind: 'remembrance', years: 10, person: person('p-walter', 'Walter'), occurrenceDate: '2026-12-05' }),
       ]),
@@ -101,6 +107,22 @@ describe('the panel', () => {
     expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
     expect(document.activeElement).toBe(button);
     expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('says "today" and "tomorrow" only while that is true: later it says when the day was', async () => {
+    app({
+      'GET /api/notifications?limit=10': feed([
+        item(3, { occurrenceDate: '2026-12-19' }),
+        item(2, { lead: '1d', occurrenceDate: '2026-12-20', person: person('p-leo', 'Leo') }),
+        item(1, { lead: '1w', occurrenceDate: '2026-12-21', person: person('p-daniel', 'Daniel') }),
+      ]),
+    });
+    renderApp('/');
+    fireEvent.click(await bellButton());
+    const panel = await screen.findByRole('region', { name: 'Notifications' });
+    expect(within(panel).getByRole('link', { name: /Sofia Hale turned 37 on Dec 19, 2026/ })).toBeTruthy();
+    expect(within(panel).getByRole('link', { name: /Leo Hale turns 37 today/ })).toBeTruthy();
+    expect(within(panel).getByRole('link', { name: /Daniel Hale turns 37 tomorrow/ })).toBeTruthy();
   });
 
   it('closes on a click outside', async () => {

@@ -4,12 +4,12 @@
 // an outbound link only: KinShip calls nothing, and the name and years go to FamilySearch only when someone clicks.
 // Pure: "today" is passed in.
 import type { Person } from '@kinship/shared';
-import { ageNow } from './life-age.js';
+import { ADULT_AGE, certainlyAdult, localToday } from './life-age.js';
 
 export const FAMILYSEARCH_SEARCH = 'https://www.familysearch.org/en/search/record/results';
 
 /** The youngest a living person can be for the link to show (children are never sent anywhere). */
-export const RESEARCH_MIN_AGE = 18;
+export const RESEARCH_MIN_AGE = ADULT_AGE;
 
 type ResearchFacts = Pick<
   Person,
@@ -44,17 +44,13 @@ export function researchUrl(person: ResearchFacts): string | null {
 }
 
 /**
- * Whether the link may show (JC, step 49): always for a deceased person; for a living person only with a known birth
- * year and an age of 18 or more for certain. A birth known only to the year, or "about", counts the youngest the person
- * could be (one year less); "after" has no upper bound, so it never counts.
+ * Whether the link may show (JC, step 49): always for a deceased person; for a living person only when certainly an adult
+ * (the shared rule, `certainlyAdult`: the youngest the person could be is 18 or more).
  */
 export function researchAllowed(person: ResearchFacts, now: Date): boolean {
   if (person.isPlaceholder) return false;
   if (person.deceased) return true;
-  if (!person.birth || !yearOf(person.birth) || person.birth.precision === 'after') return false;
-  const age = ageNow(person.birth, now);
-  if (!age) return false;
-  return (age.approx ? age.years - 1 : age.years) >= RESEARCH_MIN_AGE;
+  return certainlyAdult(person.birth, localToday(now));
 }
 
 /** The address to show in the panel, or null when there is no link for this person. */

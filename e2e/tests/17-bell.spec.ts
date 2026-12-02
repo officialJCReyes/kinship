@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Journey 17: the bell (step 57a, ADR 0045). The unread count in the button's name, the panel opened and closed from the keyboard
 // (Escape gives the focus back), a birthday item written from ids and dates and opened to mark it read, the SuperAdmin's update
-// notice with Dismiss, and the phone width (no sideways scroll, a 36 px button). Nothing generates birthdays yet (57b), so the
-// item is written into the table the way the job will write it. Uses the SuperAdmin session every journey shares: no extra
+// notice with Dismiss, and the phone width (no sideways scroll, a 36 px button). The item is written into the
+// table the way the daily job writes it (the job itself is covered by the api's tests: it runs once a day, from 08:00). Uses the SuperAdmin session every journey shares: no extra
 // sign-in. Fictional Hale-style data only.
 import { createPerson } from '../support/api.js';
 import { surname } from '../support/data.js';
@@ -13,17 +13,23 @@ test('the bell counts, opens from the keyboard, opens an item and marks it read,
   adminPage: page,
 }) => {
   const family = surname('Hale');
+  // The words "turns 36 today" are for the day itself, so the birthday is today (born in a leap year, so any day works).
+  const today = dbExec(`select current_date::text`);
+  const born = `1992-${today.slice(5)}`;
+  const years = Number(today.slice(0, 4)) - 1992;
   const person = await createPerson(page.request, {
     givenName: 'Nora',
     surname: family,
     gender: 'female',
-    birth: '1990-12-20',
+    birth: born,
   });
   const admin = dbExec(`select id from users where role = 'superadmin' order by created_at limit 1`);
+  // The daily job makes nothing of its own for this account while the journey counts.
+  dbExec(`update users set notify_birthday_lead = 'none' where id = '${admin}'`);
   dbExec(`delete from notifications`);
   dbExec(
     `insert into notifications (user_id, kind, subject_person_id, occurrence_date, lead)
-     values ('${admin}', 'birthday', '${person.id}', '2026-12-20', 'day')`,
+     values ('${admin}', 'birthday', '${person.id}', '${today}', 'day')`,
   );
   // What a check that found 99.0.0 would have written, and that nothing is due for a month (as journey 12 does).
   const release = {
@@ -58,7 +64,7 @@ test('the bell counts, opens from the keyboard, opens an item and marks it read,
     await expect(bell).toHaveAttribute('aria-expanded', 'true');
     await expect(panel.getByText('KinShip 99.0.0 is available.', { exact: false })).toBeVisible();
     await expect(panel.getByText('Security update')).toBeVisible();
-    const birthday = panel.getByRole('link', { name: new RegExp(`Nora ${family} turns 36 today`) });
+    const birthday = panel.getByRole('link', { name: new RegExp(`Nora ${family} turns ${years} today`) });
     await expect(birthday).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
@@ -75,7 +81,7 @@ test('the bell counts, opens from the keyboard, opens an item and marks it read,
     await page.getByRole('button', { name: 'Dismiss' }).click();
     await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
     await expect(page.getByRole('group', { name: 'Update available' })).toHaveCount(0);
-    await expect(panel.getByRole('link', { name: new RegExp(`Nora ${family} turns 36 today`) })).toContainText(
+    await expect(panel.getByRole('link', { name: new RegExp(`Nora ${family} turns ${years} today`) })).toContainText(
       '(Read)',
     );
 
@@ -91,6 +97,7 @@ test('the bell counts, opens from the keyboard, opens an item and marks it read,
     expect(panelBox!.x + panelBox!.width).toBeLessThanOrEqual(360);
   } finally {
     dbExec(`delete from notifications`);
+    dbExec(`update users set notify_birthday_lead = null where id = '${admin}'`);
     dbExec(`update update_check set releases = '[]'::jsonb`);
     dbExec(`update users set update_dismissed_version = null where id = '${admin}'`);
   }

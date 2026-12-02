@@ -26,9 +26,9 @@ const LIST: MailTemplateSummary[] = [
   { id: 'password_reset', editable: true, reserved: false, overridden: false },
   { id: 'password_changed', editable: true, reserved: false, overridden: false },
   { id: 'test', editable: false, reserved: false, overridden: false },
-  { id: 'birthday_today', editable: false, reserved: true, overridden: false },
-  { id: 'birthday_tomorrow', editable: false, reserved: true, overridden: false },
-  { id: 'birthday_week', editable: false, reserved: true, overridden: false },
+  { id: 'birthday_today', editable: true, reserved: false, overridden: false },
+  { id: 'birthday_tomorrow', editable: true, reserved: false, overridden: false },
+  { id: 'birthday_week', editable: true, reserved: false, overridden: false },
   { id: 'weekly_digest', editable: false, reserved: true, overridden: false },
   { id: 'medical_edit', editable: false, reserved: true, overridden: false },
 ];
@@ -157,7 +157,7 @@ describe('Admin > Emails: the page and who sees it', () => {
     expect(screen.queryByRole('link', { name: 'Emails' })).toBeNull();
   });
 
-  it.each(['birthday_today', 'weekly_digest', 'not_a_template'])('%s cannot be opened', async (id) => {
+  it.each(['medical_edit', 'weekly_digest', 'not_a_template'])('%s cannot be opened', async (id) => {
     const fetchMock = open(`/admin/emails/${id}`);
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();
     expect(calls(fetchMock).filter((c) => c.includes(`/templates/${id}`))).toEqual([]);
@@ -198,12 +198,15 @@ describe('Admin > Emails: the list', () => {
       '/admin/emails/password_reset',
       '/admin/emails/password_changed',
       '/admin/emails/test',
+      '/admin/emails/birthday_today',
+      '/admin/emails/birthday_tomorrow',
+      '/admin/emails/birthday_week',
     ]);
     expect(links[0]?.getAttribute('aria-current')).toBe('page');
     expect(within(links[0]!).getByText('Changed')).toBeTruthy();
     expect(within(links[1]!).queryByText('Changed')).toBeNull();
     expect(within(links[3]!).getByText('Fixed text')).toBeTruthy();
-    for (const item of items.slice(4)) {
+    for (const item of items.slice(7)) {
       expect(within(item).queryByRole('link')).toBeNull();
       expect(within(item).getByText('Next')).toBeTruthy();
     }

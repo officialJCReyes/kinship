@@ -116,6 +116,9 @@ describe('the template routes', () => {
       { id: 'invitation', editable: true, reserved: false, overridden: false },
       { id: 'password_reset', editable: true, reserved: false, overridden: false },
       { id: 'password_changed', editable: true, reserved: false, overridden: false },
+      { id: 'birthday_today', editable: true, reserved: false, overridden: false },
+      { id: 'birthday_tomorrow', editable: true, reserved: false, overridden: false },
+      { id: 'birthday_week', editable: true, reserved: false, overridden: false },
       { id: 'test', editable: false, reserved: false, overridden: false },
       ...MAIL_RESERVED_TEMPLATE_IDS.map((id) => ({ id, editable: false, reserved: true, overridden: false })),
     ]);
@@ -147,7 +150,7 @@ describe('the template routes', () => {
   });
 
   it('answer 404 for a reserved template or an unknown id', async () => {
-    for (const id of ['weekly_digest', 'birthday_today', 'nope', 'INVITATION']) {
+    for (const id of ['weekly_digest', 'medical_edit', 'nope', 'INVITATION']) {
       for (const [method, url] of [
         ['GET', `${BASE}/${id}`],
         ['PUT', `${BASE}/${id}`],

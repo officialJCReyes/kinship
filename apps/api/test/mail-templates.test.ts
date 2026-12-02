@@ -18,8 +18,10 @@ import { INVITATION_PRIVACY } from '../src/mail/templates/invitation.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const URL_BASE = 'https://tree.hale.example';
-/** The fixed pages a link in an email may use, the token in the fragment (mail/flows.ts builds the real ones). */
-const LINK_PATHS = ['/invite#', '/reset#', '/secure#'];
+/** The pages a link in an email may use: the token links (mail/flows.ts), and a birthday's profile, home and My settings. */
+const LINK_PATHS = ['/invite#', '/reset#', '/secure#', '/people/', '/settings'];
+const isPage = (href: string) =>
+  href === `${URL_BASE}/` || LINK_PATHS.some((path) => href.startsWith(`${URL_BASE}${path}`));
 
 type Case = { name: string; mail: RenderedMail };
 
@@ -52,6 +54,22 @@ const CASES: Case[] = [
     }),
   },
   { name: 'test', mail: renderOf('test', { name: 'Marcus Hale', provider: 'Resend' }) },
+  { name: 'birthday-today', mail: renderOf('birthday_today', TEMPLATES.birthday_today.sample(URL_BASE)) },
+  {
+    name: 'birthday-tomorrow-no-relationship',
+    mail: renderOf('birthday_tomorrow', {
+      tree: 'Hale Family',
+      person: { ...TEMPLATES.birthday_tomorrow.sample(URL_BASE).person, relationship: null },
+    }),
+  },
+  { name: 'birthday-week', mail: renderOf('birthday_week', TEMPLATES.birthday_week.sample(URL_BASE)) },
+  {
+    name: 'birthday-week-one',
+    mail: renderOf('birthday_week', {
+      tree: 'Hale Family',
+      people: TEMPLATES.birthday_week.sample(URL_BASE).people.slice(0, 1),
+    }),
+  },
 ];
 
 describe('every template, as HTML and as text', () => {
@@ -66,7 +84,7 @@ describe('every template, as HTML and as text', () => {
 
   it('covers every template that ships', () => {
     const covered = new Set(CASES.map((c) => c.name.split('-')[0]));
-    expect([...covered].sort()).toEqual(['invitation', 'password', 'test']);
+    expect([...covered].sort()).toEqual(['birthday', 'invitation', 'password', 'test']);
     expect(Object.keys(TEMPLATES).sort()).toEqual([...MAIL_TEMPLATE_IDS].sort());
   });
 
@@ -148,10 +166,7 @@ describe('built for the strictest clients (Outlook-style checks)', () => {
       const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1] ?? '');
       for (const href of hrefs) {
         expect(href.startsWith(`${URL_BASE}/`), href).toBe(true);
-        expect(
-          LINK_PATHS.some((path) => href.startsWith(`${URL_BASE}${path}`)),
-          href,
-        ).toBe(true);
+        expect(isPage(href), href).toBe(true);
       }
       const addresses = [...`${html}\n${mail.text}`.matchAll(/https?:\/\/[^\s"<>)]*[^\s"<>).,;:]/g)].map((m) => m[0]);
       for (const address of addresses) expect(new URL(address).origin, address).toBe(URL_BASE);
@@ -231,9 +246,14 @@ describe('privacy: no health, DNA or under-18 detail in any email', () => {
     return (Object.keys(TEMPLATES) as (keyof TemplateParams)[]).flatMap((id) => {
       const def = TEMPLATES[id] as TemplateDef<unknown>;
       const sample = def.sample(URL_BASE) as Record<string, unknown>;
+      // A birthday's person (and each of a week's people) is an object: the fixture fields are mixed into it too. Elsewhere
+      // `person` is a name or nothing.
+      const mixed = (value: unknown) => ({ ...HALE.person, ...(value as Record<string, unknown>) });
+      const person = typeof sample.person === 'object' && sample.person ? mixed(sample.person) : 'Sofia Hale';
+      const people = Array.isArray(sample.people) ? { people: sample.people.map(mixed) } : {};
       return [
         { name: id, mail: render(def, { ...extra, ...sample }, {}, URL_BASE) },
-        { name: `${id} (person)`, mail: render(def, { ...extra, ...sample, person: 'Sofia Hale' }, {}, URL_BASE) },
+        { name: `${id} (person)`, mail: render(def, { ...extra, ...sample, ...people, person }, {}, URL_BASE) },
       ];
     });
   }
@@ -357,7 +377,20 @@ describe('placeholders and the checks on a draft', () => {
     for (const def of Object.values(TEMPLATES) as TemplateDef<unknown>[]) {
       for (const field of def.fields) {
         for (const name of field.placeholders) {
-          expect(['inviter', 'tree', 'role', 'expires', 'name', 'email', 'when', 'url', 'provider']).toContain(name);
+          // A birthday email says a name, the age being turned and the day this year (design section 2), never the birth date.
+          const birthday = def.id.startsWith('birthday_') ? ['given', 'who', 'age', 'date', 'birthdays', 'names'] : [];
+          expect([
+            'inviter',
+            'tree',
+            'role',
+            'expires',
+            'name',
+            'email',
+            'when',
+            'url',
+            'provider',
+            ...birthday,
+          ]).toContain(name);
         }
         // Every default passes its own checks.
         expect(

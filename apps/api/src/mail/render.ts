@@ -41,7 +41,7 @@ export interface TemplateDef<P> {
   /** The values the placeholders are filled with. */
   values(params: P, publicUrl: string): Record<string, string>;
   /** The nodes and the footer, in order. */
-  build(context: BuildContext<P>): { nodes: MailNode[]; footer: string[] };
+  build(context: BuildContext<P>): { nodes: MailNode[]; footer: string[]; footerLink?: MailDocument['footerLink'] };
   /** The Hale sample the preview and "Send test to me" use. Its link goes nowhere. */
   sample(publicUrl: string): P;
 }
@@ -109,11 +109,15 @@ export function render<P>(
   };
   const built = def.build({ params, publicUrl: base, text, paragraphs: (key) => splitParagraphs(text(key)) });
   checkLinks(built.nodes, base);
+  if (built.footerLink && !built.footerLink.url.startsWith(`${base}/`)) {
+    throw new Error('email footer: the link is not on PUBLIC_URL');
+  }
   const doc: MailDocument = {
     subject: headerSafe(text('subject')),
     preview: specs.has('preview') ? headerSafe(text('preview')) : '',
     nodes: built.nodes,
     footer: built.footer,
+    footerLink: built.footerLink,
     publicUrl: base,
   };
   return { subject: doc.subject, html: htmlOf(doc), text: textOf(doc) };

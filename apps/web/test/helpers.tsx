@@ -89,11 +89,34 @@ export const TOTP_STATUS = {
   replacementPending: false,
 };
 
+const NOTIFICATION_VALUES = {
+  birthdayLead: 'day',
+  birthdayInApp: true,
+  birthdayEmail: false,
+  remembranceInApp: false,
+  remembranceEmail: false,
+  digest: false,
+};
+/** The notification settings of an account that follows every install default (step 57b). */
+export const NOTIFICATION_SETTINGS = {
+  choices: Object.fromEntries(Object.keys(NOTIFICATION_VALUES).map((key) => [key, null])),
+  defaults: NOTIFICATION_VALUES,
+  mail: false,
+};
+export const NOTIFICATION_DEFAULTS = {
+  defaults: NOTIFICATION_VALUES,
+  timeZone: null,
+  installTimeZone: 'UTC',
+  mail: false,
+};
+
 /** A normal installation with Marcus signed in. */
 export const signedIn: Record<string, MockRoute> = {
   '/api/setup/status': { status: 200, body: { needsSetup: false } },
   '/api/auth/me': { status: 200, body: ME },
   '/api/auth/totp/status': { status: 200, body: TOTP_STATUS },
+  'GET /api/notifications/settings': { status: 200, body: NOTIFICATION_SETTINGS },
+  'GET /api/admin/notification-defaults': { status: 200, body: NOTIFICATION_DEFAULTS },
   '/api/version': { status: 200, body: VERSION },
   '/api/health': { status: 200, body: HEALTH_OK },
 };
