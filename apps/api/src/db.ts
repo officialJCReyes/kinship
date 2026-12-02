@@ -99,6 +99,13 @@ export interface Database {
     last_seen_at: Date | null;
     update_dismissed_version: string | null;
     update_backup_ack_version: string | null;
+    /** What this account chose about notifications (0033). null: follow the install default. */
+    notify_birthday_lead: 'none' | 'day' | '1d' | '1w' | null;
+    notify_birthday_in_app: boolean | null;
+    notify_birthday_email: boolean | null;
+    notify_remembrance_in_app: boolean | null;
+    notify_remembrance_email: boolean | null;
+    notify_digest: boolean | null;
     created_at: Date;
     updated_at: Date;
   };

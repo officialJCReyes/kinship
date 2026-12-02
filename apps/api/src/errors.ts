@@ -75,6 +75,8 @@ export function fromDatabaseError(error: unknown): ApiError | undefined {
       return badRequest('confirmation_mismatch');
     case 'KS050': // migration 0032: group mapping is on and the provider sets this account's role
       return conflict('role_set_by_provider');
+    case 'KS051': // migration 0033: a birthday lead that is not none, day, 1d or 1w
+      return badRequest('invalid_notification_lead');
     case 'KS030': // the one answer for every bad link (see accept_invitation)
       return notFound('invalid_link');
     case 'KS011':
