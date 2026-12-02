@@ -20,6 +20,7 @@ import { ApiError } from '../api.js';
 import { meKey, useSession } from '../auth.js';
 import { ColorSchemePicker } from '../components/ColorSchemePicker.js';
 import { Field } from '../components/Field.js';
+import { NotificationSettingsCard } from '../components/NotificationSettingsCard.js';
 import { SelectField } from '../components/SelectField.js';
 import { Loading } from '../components/States.js';
 import { t } from '../i18n.js';
@@ -455,6 +456,8 @@ export function SettingsPage() {
           ))}
         </SelectField>
       </Section>
+
+      <NotificationSettingsCard />
 
       <AccountCard me={session.data!} />
       <TwoStepCard me={session.data!} />

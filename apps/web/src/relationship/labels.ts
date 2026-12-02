@@ -3,6 +3,7 @@
 // Custom relationship labels in the finder (ADR 0009 and 0010): the headline stays the derived name, and an admin's
 // label shows under it as "Also called ...". The one exception is a step title (Stepmother, Stepbrother): there the
 // label replaces the derived title, as it does on the profile. A label never changes the tree.
+import { customStepTitle } from '@kinship/shared';
 import type { RelationshipResponse } from '@kinship/shared';
 import { t } from '../i18n.js';
 import { displayName } from '../lib/names.js';
@@ -30,10 +31,10 @@ export function customLines(result: RelationshipResponse): CustomLines {
       );
     }
   }
-  const replaces = result.stepTitle && direct.length > 0;
-  const shown = replaces ? direct.slice(1) : direct;
+  const headline = customStepTitle(result);
+  const shown = headline === null ? direct : direct.slice(1);
   return {
-    headline: replaces ? direct[0]! : null,
+    headline,
     lines: [...shown.map((label) => t('finder.alsoCalled', { label })), ...sentences],
   };
 }

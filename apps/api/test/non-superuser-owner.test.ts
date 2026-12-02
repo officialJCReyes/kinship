@@ -23,6 +23,7 @@ import { deriveFileKeys } from '../src/files/key.js';
 import { createObjectStore } from '../src/files/objects.js';
 import { createFilesService, MARKER } from '../src/files/state.js';
 import { sweepOrphans } from '../src/media/sweeper.js';
+import { createNotificationJob } from '../src/notifications/job.js';
 import { readVersion } from '../src/version.js';
 import { PASSWORD, cookieHeader, login, post, CSRF, registerOwner, signedInAccount } from './helpers/app.js';
 import { server } from './helpers/db.js';
@@ -311,6 +312,41 @@ describe('the files sweep, with an owner that is not a superuser', () => {
     } finally {
       await sql`alter table media_files no force row level security`.execute(owner);
     }
+  });
+});
+
+describe('the daily reminders, with an owner that is not a superuser', () => {
+  it('reads the family as each receiving account, under forced row-level security, and makes and corrects reminders', async () => {
+    const cookie = cookieHeader(await login(app, 'marcus@example.com'));
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/people',
+      headers: { ...CSRF, cookie },
+      payload: { givenName: 'Daniel', surname: 'Hale', birth: { value: '1958-06-15' } },
+    });
+    expect(added.statusCode).toBe(201);
+    const daniel = (added.json() as { person: { id: string } }).person.id;
+    const job = createNotificationJob({
+      owner: () => owner,
+      mail: undefined,
+      publicUrl: 'http://kin.example',
+      installTimeZone: 'UTC',
+      log: () => undefined,
+      clock: () => Promise.resolve(new Date('2027-06-15T09:00:00Z')),
+    });
+    const made = await job.runOnce();
+    expect(made.created).toBeGreaterThan(0);
+    const list = await app.inject({ method: 'GET', url: '/api/notifications', headers: { ...CSRF, cookie } });
+    expect((list.json() as { items: Array<{ person: { id: string } }> }).items.map((i) => i.person.id)).toEqual([
+      daniel,
+    ]);
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/people/${daniel}`,
+      headers: { ...CSRF, cookie },
+      payload: { deceased: true },
+    });
+    expect((await job.runOnce()).hidden).toBe(made.created);
   });
 });
 

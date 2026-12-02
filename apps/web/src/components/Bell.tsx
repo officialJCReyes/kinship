@@ -5,6 +5,7 @@
 // outside closes it, and a change of page closes it. A new unread item is announced once, politely, never on the first load.
 // Items are links; opening one marks it read. A SuperAdmin's update notice is the first item, with the banner's two buttons.
 // The words are written here from ids and dates: nothing a name or a date is stored as text.
+import { addDaysIso, localToday } from '@kinship/shared';
 import type { AuthUser, NotificationItem } from '@kinship/shared';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -21,15 +22,25 @@ import type { MessageKey } from '@kinship/shared';
 export const notificationsKey = ['notifications'] as const;
 const REFRESH_MS = 5 * 60_000;
 
+/**
+ * The words for a birthday: "today" and "tomorrow" only while that is still true (the bell keeps items for weeks), "turns ...
+ * on" while the day is ahead, "turned ... on" after it.
+ */
+function birthdayKey(occurrence: string, today: string): MessageKey {
+  if (occurrence === today) return 'bell.birthday.day';
+  if (occurrence === addDaysIso(today, 1)) return 'bell.birthday.1d';
+  return occurrence > today ? 'bell.birthday.1w' : 'bell.birthday.past';
+}
+
 /** The sentence for one stored item. Ids and dates in, words out. */
-export function itemText(item: NotificationItem): string {
+export function itemText(item: NotificationItem, now = new Date()): string {
   const name = item.person ? displayName(item.person) : '';
   const date = formatDate({ value: item.occurrenceDate, precision: 'exactly' });
   const years = item.years ?? 0;
   switch (item.kind) {
     case 'birthday':
-      return years > 0 && item.lead !== 'week'
-        ? t(`bell.birthday.${item.lead}` as MessageKey, { name, age: years, date })
+      return years > 0
+        ? t(birthdayKey(item.occurrenceDate, localToday(now).value), { name, age: years, date })
         : t('bell.birthday.plain', { name, date });
     case 'remembrance':
       return years > 0 ? t('bell.remembrance', { name, years, date }) : t('bell.remembrance.plain', { name, date });
