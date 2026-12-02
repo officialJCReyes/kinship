@@ -5,6 +5,7 @@ import { useLayoutEffect } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import { usePendingStage, useSession, useSetupSignInWithProvider, useSetupStatus } from './auth.js';
 import { AccountMenu } from './components/AccountMenu.js';
+import { Bell } from './components/Bell.js';
 import { Logo } from './components/Logo.js';
 import { WhatsNewHost } from './components/WhatsNew.js';
 import { VersionMismatchPage } from './pages/VersionMismatchPage.js';
@@ -183,7 +184,12 @@ export function App() {
               </NavLink>
             </nav>
           ) : null}
-          {session.data ? <AccountMenu user={session.data.user} /> : null}
+          {session.data ? (
+            <div className="header-tools">
+              <Bell user={session.data.user} />
+              <AccountMenu user={session.data.user} />
+            </div>
+          ) : null}
         </div>
       </header>
       {showTreeSections ? (

@@ -17,7 +17,11 @@ export function UpdateBanner() {
   const [open, setOpen] = useState(false);
   const dismiss = useMutation({
     mutationFn: (version: string) => api.dismissUpdate({ version }),
-    onSuccess: () => client.invalidateQueries({ queryKey: updatesKey }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: updatesKey }),
+        client.invalidateQueries({ queryKey: ['notifications'] }),
+      ]),
   });
   const data = updates.data;
   const range = data?.range ?? null;
