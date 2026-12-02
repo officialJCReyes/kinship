@@ -18,6 +18,7 @@ import type { Database } from './db.js';
 import { ApiError, fromDatabaseError } from './errors.js';
 import { withUserTransaction } from './request-context.js';
 import { registerAdminRoutes } from './routes/admin.js';
+import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerSsoAdminRoutes } from './routes/sso-admin.js';
 import { registerAuthRoutes, SESSION_COOKIE, setSessionCookie } from './routes/auth.js';
 import { registerLabelRoutes } from './routes/labels.js';
@@ -491,6 +492,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
         oidc: options.oidc,
       }),
     );
+    // Own scope: the bell (step 57a). Any signed-in account; never cached.
+    void routes.register(async (notifications) => registerNotificationRoutes(notifications, limit, { version }));
     // Own scope: the update routes check their own roles (SuperAdmin, and for What's new any admin) and are never cached.
     if (options.updates) {
       const service = options.updates;

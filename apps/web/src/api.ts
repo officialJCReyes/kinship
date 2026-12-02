@@ -4,6 +4,8 @@ import { enterMaintenance } from './lib/maintenance.js';
 import { reportVersionMismatch } from './lib/version-mismatch.js';
 import type {
   OidcStartRequest,
+  MarkReadRequest,
+  NotificationsResponse,
   AccountEventsResponse,
   LocalPasswordRequest,
   SsoAdminStatus,
@@ -936,6 +938,21 @@ export async function checkForUpdates(): Promise<UpdatesResponse> {
   const reply = await send('POST', '/api/admin/updates/check');
   if (reply.status !== 200) fail('/api/admin/updates/check', reply);
   return reply.body as UpdatesResponse;
+}
+
+/** The bell: the unread count, the update notice (a SuperAdmin only) and one page of items; `before` is the `next` of the page before. */
+export async function fetchNotifications(before?: string, signal?: AbortSignal): Promise<NotificationsResponse> {
+  const query = new URLSearchParams({ limit: '10' });
+  if (before) query.set('before', before);
+  const path = `/api/notifications?${query.toString()}`;
+  const reply = await send('GET', path, undefined, signal);
+  if (reply.status !== 200) fail('/api/notifications', reply);
+  return reply.body as NotificationsResponse;
+}
+
+export async function markNotificationsRead(request: MarkReadRequest): Promise<void> {
+  const reply = await send('POST', '/api/notifications/read', request);
+  if (reply.status !== 200) fail('/api/notifications/read', reply);
 }
 
 export async function dismissUpdate(request: UpdateDismissRequest): Promise<void> {

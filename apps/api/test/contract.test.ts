@@ -17,6 +17,8 @@ import {
   MAIL_HINTS,
   MAIL_ROUTES,
   MEDIA_ERROR_CODES,
+  NOTIFICATION_ERROR_CODES,
+  NOTIFICATION_ROUTES,
   en,
   PEOPLE_ERROR_CODES,
   PEOPLE_ROUTES,
@@ -77,6 +79,11 @@ describe('routes', () => {
     expect(mine).toEqual(SSO_ADMIN_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
   });
 
+  it('registers exactly the notification routes the shared package lists', () => {
+    const mine = registered.filter((r) => /^\w+ \/api\/notifications/.test(r) && !r.startsWith('HEAD ')).sort();
+    expect(mine).toEqual(NOTIFICATION_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
+  });
+
   it('lists every route once', () => {
     const keys = PEOPLE_ROUTES.map((r) => `${r.method} ${r.path}`);
     expect(new Set(keys).size).toBe(keys.length);
@@ -87,6 +94,7 @@ describe('error codes and messages', () => {
   it('has an English message for every people error code and every warning', () => {
     for (const code of PEOPLE_ERROR_CODES) expect(en, code).toHaveProperty(`error.${code}`);
     for (const code of BACKUP_ERROR_CODES) expect(en, code).toHaveProperty(`error.${code}`);
+    for (const code of NOTIFICATION_ERROR_CODES) expect(en, code).toHaveProperty(`error.${code}`);
     for (const code of MEDIA_ERROR_CODES) expect(en, code).toHaveProperty(`error.${code}`);
     for (const code of MAIL_ERROR_CODES) expect(en, code).toHaveProperty(`error.${code}`);
     for (const hint of MAIL_HINTS) expect(en, hint).toHaveProperty(`mail.hint.${hint}`);
@@ -176,6 +184,12 @@ const userColumns = [
   'show_extended_relatives',
   'show_deceased_mark',
   'week_start',
+  'notify_birthday_lead',
+  'notify_birthday_in_app',
+  'notify_birthday_email',
+  'notify_remembrance_in_app',
+  'notify_remembrance_email',
+  'notify_digest',
   'last_sign_in_at',
   'password_changed_at',
   'password_changed_via',

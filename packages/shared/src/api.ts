@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { ACCOUNT_ERROR_CODES } from './accounts.js';
+import { NOTIFICATION_ERROR_CODES } from './notifications.js';
 import { SSO_ERROR_CODES } from './sso.js';
 import type { SuperAdminByGroup } from './sso.js';
 import type { PasswordChangeCode } from './accounts.js';
@@ -163,6 +164,8 @@ export const API_ERROR_CODES = [
   ...TOTP_ERROR_CODES,
   // Single sign-on (see sso.ts).
   ...SSO_ERROR_CODES,
+  // Notifications (see notifications.ts).
+  ...NOTIFICATION_ERROR_CODES,
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
