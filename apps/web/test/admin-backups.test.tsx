@@ -607,3 +607,29 @@ describe('Admin > Backups and the photos', () => {
     expect(screen.getByText(/full copy of every photo, so the backups folder grows/)).toBeTruthy();
   });
 });
+
+describe('a backup download or restore from an SSO account with no local password (step 56c)', () => {
+  const SSO_ME = { ...ME, ssoAccount: { hasLocalPassword: false, hasAuthenticator: false } };
+  it('says so with the way to My settings, instead of a password field nobody can fill in', async () => {
+    open(
+      { '/api/auth/options': { status: 200, body: { resetByEmail: false, sso: { providerName: 'Hale Sign-in' } } } },
+      SSO_ME,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Download kinship-2026-11-14-0200.tar.enc' }));
+    const dialog = await screen.findByRole('dialog');
+    const message = within(dialog).getByText(/have no KinShip password yet/);
+    expect(message.getAttribute('role')).toBe('alert');
+    expect(within(dialog).getByRole('link', { name: 'Go to My settings' })).toBeTruthy();
+    expect(within(dialog).queryByLabelText(/password/i)).toBeNull();
+    expect((within(dialog).getByRole('button', { name: 'Download' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows the same message when the api answers local_password_required', async () => {
+    open({ 'POST /api/admin/backups/download-ticket': { status: 403, body: { error: 'local_password_required' } } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Download kinship-2026-11-14-0200.tar.enc' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/password/i), { target: { value: 'anything at all' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Download' }));
+    expect(await within(dialog).findByRole('link', { name: 'Go to My settings' })).toBeTruthy();
+  });
+});

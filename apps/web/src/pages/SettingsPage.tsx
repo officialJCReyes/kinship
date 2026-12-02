@@ -10,7 +10,7 @@ import {
   displayName as sharedDisplayName,
   formatPartialDate,
 } from '@kinship/shared';
-import type { AuthUser, MessageKey, UserSettings } from '@kinship/shared';
+import type { MeResponse, MessageKey, UserSettings } from '@kinship/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -162,9 +162,127 @@ function PasswordForm() {
   );
 }
 
-function AccountCard({ user }: { user: AuthUser }) {
-  // Single sign-on (step 56): the password form is hidden (the api refuses it); the provider handles the password. The
-  // break-glass password and the Sign-in row's real method come with step 56c.
+/**
+ * "Set a local password" (step 56c), for a session signed in through the provider: the break-glass password, usable only after
+ * OIDC_ENABLED=false. The current password is asked only when the account has one. It ends no session.
+ */
+function LocalPasswordForm({ hasPassword, provider }: { hasPassword: boolean; provider: string }) {
+  const client = useQueryClient();
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [wrongCurrent, setWrongCurrent] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+
+  const tooShort = next.length < MIN_PASSWORD_LENGTH;
+  const mismatch = next !== again;
+  const missingCurrent = hasPassword && current === '';
+
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setSubmitted(true);
+    setSaved(false);
+    setFailure(null);
+    setWrongCurrent(false);
+    if (missingCurrent || tooShort || mismatch) return;
+    setBusy(true);
+    try {
+      await api.setLocalPassword(hasPassword ? { currentPassword: current, newPassword: next } : { newPassword: next });
+      setCurrent('');
+      setNext('');
+      setAgain('');
+      setSubmitted(false);
+      setSaved(true);
+      await client.invalidateQueries({ queryKey: meKey });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'invalid_current_password') setWrongCurrent(true);
+      else setFailure(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="password-form"
+      onSubmit={(event) => void onSubmit(event)}
+      noValidate
+      aria-labelledby="local-password-title"
+    >
+      <h3 id="local-password-title">
+        {hasPassword ? t('settings.localPassword.change') : t('settings.localPassword.title')}
+      </h3>
+      <p className="small muted">{t('settings.localPassword.help', { provider })}</p>
+      {hasPassword ? (
+        <Field
+          label={t('settings.password.current')}
+          type="password"
+          name="current-password"
+          autoComplete="current-password"
+          value={current}
+          onChange={(event) => setCurrent(event.target.value)}
+          error={
+            wrongCurrent
+              ? t('error.invalid_current_password')
+              : submitted && missingCurrent
+                ? t('settings.localPassword.currentNeeded')
+                : undefined
+          }
+        />
+      ) : null}
+      <Field
+        label={t('settings.password.new')}
+        type="password"
+        name="new-password"
+        autoComplete="new-password"
+        value={next}
+        onChange={(event) => setNext(event.target.value)}
+        help={t('settings.password.help', { min: MIN_PASSWORD_LENGTH })}
+        error={submitted && tooShort ? t('settings.password.help', { min: MIN_PASSWORD_LENGTH }) : undefined}
+      />
+      <Field
+        label={t('settings.password.confirm')}
+        type="password"
+        name="confirm-password"
+        autoComplete="new-password"
+        value={again}
+        onChange={(event) => setAgain(event.target.value)}
+        error={submitted && mismatch ? t('settings.password.mismatch') : undefined}
+      />
+      <div className="alert-slot" role="alert">
+        {failure ? <div className="alert">{errorMessage(failure)}</div> : null}
+      </div>
+      <div role="status">{saved ? t('settings.localPassword.saved') : ''}</div>
+      <button className="button" type="submit" disabled={busy}>
+        {busy ? t('settings.password.saving') : t('settings.localPassword.submit')}
+      </button>
+    </form>
+  );
+}
+
+/** The groups of this sign-in say SuperAdmin, but the account is not one yet: what it still needs (step 56c). */
+function SuperAdminByGroupCallout({ me }: { me: MeResponse }) {
+  const missing = me.superAdminByGroup?.missing ?? [];
+  if (missing.length === 0) return null;
+  return (
+    <div className="callout warn" role="status" data-status="superadmin-by-group">
+      <p>{t('settings.byGroup.intro')}</p>
+      <ul>
+        {missing.map((item) => (
+          <li key={item}>{t(`settings.byGroup.missing.${item}`)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function AccountCard({ me }: { me: MeResponse }) {
+  const user = me.user;
+  // Single sign-on (step 56): the provider handles the password; the form here sets the break-glass password instead
+  // (step 56c), and the Sign-in row names the provider.
   const sso = useSso();
   const person = usePersonDetail(user.personId ?? undefined);
   return (
@@ -189,14 +307,22 @@ function AccountCard({ user }: { user: AuthUser }) {
         <dt>{t('settings.account.role')}</dt>
         <dd>{t(`role.${user.role}` as MessageKey)}</dd>
         <dt>{t('settings.account.signIn')}</dt>
-        <dd>{t('settings.account.localPassword')}</dd>
+        <dd data-status="sign-in-method">
+          {sso.providerName !== null
+            ? t('settings.account.signInWith', { provider: sso.providerName })
+            : t('settings.account.localPassword')}
+        </dd>
         <dt>{t('settings.account.password')}</dt>
         <dd>{passwordTrace(user.passwordChangedAt, user.passwordChangedVia)}</dd>
       </dl>
       {sso.providerName !== null ? (
-        <p className="muted" role="status">
-          {t('sso.passwordHandled', { provider: sso.providerName })}
-        </p>
+        <>
+          <p className="muted">{t('sso.passwordHandled', { provider: sso.providerName })}</p>
+          <SuperAdminByGroupCallout me={me} />
+          {me.ssoAccount ? (
+            <LocalPasswordForm hasPassword={me.ssoAccount.hasLocalPassword} provider={sso.providerName} />
+          ) : null}
+        </>
       ) : (
         <PasswordForm />
       )}
@@ -330,8 +456,8 @@ export function SettingsPage() {
         </SelectField>
       </Section>
 
-      <AccountCard user={user} />
-      <TwoStepCard user={user} />
+      <AccountCard me={session.data!} />
+      <TwoStepCard me={session.data!} />
     </div>
   );
 }

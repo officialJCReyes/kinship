@@ -70,8 +70,21 @@ export type GroupRole = 'superadmin' | 'familyadmin' | 'member' | 'user';
  * Single sign-on with OpenID Connect (step 56, ADR 0044). Settings live only in the environment; the client secret is a secret:
  * never logged, never in the database or the API. `enabled: false` is the default and the break glass: local sign-in works.
  */
+/**
+ * While single sign-on is off, what of its settings is in the environment anyway (step 56c), for Admin → Sign-in & SSO only:
+ * read leniently, never checked, never the secret (only whether one is set), and no _FILE is read.
+ */
+export interface OidcPresent {
+  issuer: string | null;
+  clientIdSet: boolean;
+  clientSecretSet: boolean;
+  providerName: string | null;
+  groupsClaim: string;
+  groups: Record<GroupRole, string[]>;
+}
+
 export type OidcConfig =
-  | { enabled: false }
+  | { enabled: false; present?: OidcPresent }
   | {
       enabled: true;
       /** OIDC_ISSUER_URL, HTTPS only, exactly as written (the provider's discovery document must name the same issuer). */
@@ -337,7 +350,7 @@ function oidcConfig(env: Env, readFile: ReadFile, warn: (message: string) => voi
     if (raw !== '' && raw.toLowerCase() !== 'false') {
       warn(`OIDC_ENABLED=${raw.slice(0, 20)} is not "true": single sign-on is off. Set OIDC_ENABLED=true or false.`);
     }
-    return { enabled: false };
+    return { enabled: false, present: oidcPresent(env) };
   }
   const way = 'or set OIDC_ENABLED=false to sign in with local accounts';
   const issuerRaw = (env.OIDC_ISSUER_URL ?? '').trim();
@@ -386,17 +399,7 @@ function oidcConfig(env: Env, readFile: ReadFile, warn: (message: string) => voi
     throw new ConfigError('OIDC_SCOPES must be scope names separated by spaces');
   }
   const groupsClaim = (env.OIDC_GROUPS_CLAIM ?? '').trim() || 'groups';
-  const list = (name: string) =>
-    (env[name] ?? '')
-      .split(',')
-      .map((item) => item.trim())
-      .filter((item) => item !== '');
-  const groups: Record<GroupRole, string[]> = {
-    superadmin: list('OIDC_GROUP_SUPERADMIN'),
-    familyadmin: list('OIDC_GROUP_FAMILY_ADMIN'),
-    member: list('OIDC_GROUP_MEMBER'),
-    user: list('OIDC_GROUP_USER'),
-  };
+  const groups = groupLists(env);
   return {
     enabled: true,
     // As written: the discovery document's issuer must match it exactly (a trailing slash included).
@@ -408,6 +411,37 @@ function oidcConfig(env: Env, readFile: ReadFile, warn: (message: string) => voi
     groupsClaim,
     groups,
     mapping: Object.values(groups).some((names) => names.length > 0),
+  };
+}
+
+/** The group lists of OIDC_GROUP_*: comma separated, trimmed, empty items dropped. */
+function groupLists(env: Env): Record<GroupRole, string[]> {
+  const list = (name: string) =>
+    (env[name] ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item !== '');
+  return {
+    superadmin: list('OIDC_GROUP_SUPERADMIN'),
+    familyadmin: list('OIDC_GROUP_FAMILY_ADMIN'),
+    member: list('OIDC_GROUP_MEMBER'),
+    user: list('OIDC_GROUP_USER'),
+  };
+}
+
+function oidcPresent(env: Env): OidcPresent {
+  const text = (name: string, max: number) => {
+    const value = (env[name] ?? '').trim();
+    // eslint-disable-next-line no-control-regex
+    return value === '' || value.length > max || /[\u0000-\u001f\u007f]/.test(value) ? null : value;
+  };
+  return {
+    issuer: text('OIDC_ISSUER_URL', 2048),
+    clientIdSet: (env.OIDC_CLIENT_ID ?? '').trim() !== '',
+    clientSecretSet: (env.OIDC_CLIENT_SECRET ?? '').trim() !== '' || (env.OIDC_CLIENT_SECRET_FILE ?? '').trim() !== '',
+    providerName: text('OIDC_PROVIDER_NAME', 60),
+    groupsClaim: (env.OIDC_GROUPS_CLAIM ?? '').trim() || 'groups',
+    groups: groupLists(env),
   };
 }
 

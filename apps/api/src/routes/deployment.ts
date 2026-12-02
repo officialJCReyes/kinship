@@ -26,6 +26,8 @@ import type { BackupService } from './backups.js';
 import { publicUrlWarning, readMailStatus } from './mail-admin.js';
 import type { RouteLimit } from './shared.js';
 
+import type { OidcService } from '../auth/oidc.js';
+
 export interface DeploymentDeps {
   version: VersionInfo;
   webVersion: () => string | null;
@@ -35,6 +37,26 @@ export interface DeploymentDeps {
   backups: BackupService | undefined;
   mail: MailService | undefined;
   jobs: Pick<JobRunner, 'records'> | undefined;
+  /** Single sign-on, when it is on (step 56c): its issuer host and how the last discovery went, nothing else. */
+  oidc?: Pick<OidcService, 'issuer' | 'discoveryState'> | undefined;
+}
+
+/** The SSO card: on or off, the issuer's host, the redirect URI, how the last discovery went. */
+export function deploymentSso(oidc: DeploymentDeps['oidc'], publicUrl: string): DeploymentStatus['sso'] {
+  const state = oidc?.discoveryState() ?? { status: 'unknown' as const, at: null };
+  let issuerHost: string | null;
+  try {
+    issuerHost = oidc ? new URL(oidc.issuer).host : null;
+  } catch {
+    issuerHost = null;
+  }
+  return {
+    enabled: oidc !== undefined,
+    issuerHost,
+    redirectUri: `${publicUrl}/api/auth/oidc/callback`,
+    discovery: state.status,
+    discoveryAt: state.at === null ? null : new Date(state.at).toISOString(),
+  };
 }
 
 export function trustProxyMode(value: TrustProxy): TrustProxyMode {
@@ -149,6 +171,7 @@ export function registerDeploymentRoutes(app: FastifyInstance, limit: RouteLimit
         failedLastWeek: Number(read.mail?.failedLastWeek ?? 0),
       },
       updateCheck: { enabled: read.updates.check },
+      sso: deploymentSso(deps.oidc, deps.publicUrl),
       jobs: (deps.jobs?.records() ?? []).map((job) => ({
         name: job.name,
         lastStartedAt: isoOrNull(job.lastStartedAt),

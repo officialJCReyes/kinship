@@ -17,6 +17,7 @@ import { RowMenu, rowMenuButtonId } from '../components/RowMenu.js';
 import { EmptyState, ErrorState, Loading } from '../components/States.js';
 import { t } from '../i18n.js';
 import { errorMessage } from '../lib/errors.js';
+import { useSso } from '../lib/auth-options.js';
 import { passwordTrace } from '../lib/password-trace.js';
 import { formatMoment } from '../lib/timestamps.js';
 import { useNotices } from '../notices.js';
@@ -27,6 +28,7 @@ const STATUS_CLASS = { active: 'pill ok', invited: 'pill', expired: 'pill gray',
 type Pending =
   | { kind: 'revoke'; linkId: string; name: string }
   | { kind: 'disable'; account: AccountSummary }
+  | { kind: 'unlinkIdentity'; account: AccountSummary }
   | { kind: 'unlink'; accountId: string; name: string; person: { id: string; name: string } }
   | { kind: 'busy' }
   | null;
@@ -69,11 +71,14 @@ function LinkDelivery({ link, superAdmin }: { link: OpenLinkSummary; superAdmin:
 /**
  * Admin → Users. Accounts and invitations that have not been accepted, and what an admin may do about each: invite someone
  * (by email when it is set up), send an emailed invitation again, make a new link (the old one stops working), revoke a link,
- * and make a set-password link for someone locked out. Role
- * editing, a Sign-in column, deactivating and deleting accounts are not here yet.
+ * and make a set-password link for someone locked out; change a role, disable and delete. While single sign-on is on (step 56c)
+ * the Sign-in column names the provider or marks a local-only account, a role the groups set reads "Set by <provider>", and a
+ * SuperAdmin can unlink an account from the provider.
  */
 export function AdminUsersPage() {
   const me = useSession(false).data?.user;
+  // Single sign-on (step 56c): the provider's name for the Sign-in column, "Set by" and Unlink.
+  const provider = useSso().providerName;
   const accounts = useAccounts();
   const refresh = useRefreshAccounts();
   const { notify } = useNotices();
@@ -148,6 +153,18 @@ export function AdminUsersPage() {
       notify('success', t('users.enable.done', { name: nameOf(account) }));
       focusMenuButton(account.id);
     });
+
+  const unlinkIdentity = (account: AccountSummary) =>
+    run(async () => {
+      await api.unlinkIdentity(account.id);
+      await refresh();
+      notify('success', t('users.unlinkIdentity.done', { name: nameOf(account), provider: provider ?? '' }));
+      focusMenuButton(account.id);
+    });
+  const closeUnlinkIdentity = () => {
+    if (pending?.kind === 'unlinkIdentity') focusMenuButton(pending.account.id);
+    setPending(null);
+  };
 
   const focusMenuButton = (accountId: string) =>
     window.setTimeout(() => document.getElementById(rowMenuButtonId(accountId))?.focus(), 0);
@@ -288,11 +305,13 @@ export function AdminUsersPage() {
     const roleReason =
       account.allowedRoles.length > 0
         ? undefined
-        : account.id === me.id
-          ? t('users.cannot.self')
-          : account.role === 'superadmin'
-            ? t('users.cannot.superAdminRole')
-            : t('users.cannotManage');
+        : account.roleSetByProvider
+          ? t('users.cannot.roleSetByProvider', { provider: provider ?? '' })
+          : account.id === me.id
+            ? t('users.cannot.self')
+            : account.role === 'superadmin'
+              ? t('users.cannot.superAdminRole')
+              : t('users.cannotManage');
     return (
       <RowMenu
         id={account.id}
@@ -318,6 +337,17 @@ export function AdminUsersPage() {
                 disabledReason: account.canDisable ? undefined : unavailable(account),
                 onSelect: () => setPending({ kind: 'disable', account }),
               },
+          // Unlink identity (step 56c): SuperAdmin only, an account linked to the provider, never your own.
+          ...(me.role === 'superadmin' && account.signIn === 'sso'
+            ? [
+                {
+                  key: 'unlinkIdentity',
+                  label: t('users.menu.unlinkIdentity', { provider: provider ?? '' }),
+                  disabledReason: account.id === me.id ? t('users.cannot.self') : undefined,
+                  onSelect: () => setPending({ kind: 'unlinkIdentity', account }),
+                },
+              ]
+            : []),
           {
             key: 'delete',
             label: t('users.menu.delete'),
@@ -366,6 +396,7 @@ export function AdminUsersPage() {
                 <th scope="col">{t('users.col.name')}</th>
                 <th scope="col">{t('users.col.person')}</th>
                 <th scope="col">{t('users.col.role')}</th>
+                <th scope="col">{t('users.col.signIn')}</th>
                 <th scope="col">{t('users.col.status')}</th>
                 <th scope="col">{t('users.col.lastSignIn')}</th>
                 <th scope="col">{t('users.col.actions')}</th>
@@ -400,7 +431,28 @@ export function AdminUsersPage() {
                     )}
                     {personActions(account)}
                   </td>
-                  <td>{t(`role.${account.role}` as MessageKey)}</td>
+                  <td>
+                    {t(`role.${account.role}` as MessageKey)}
+                    {account.roleSetByProvider ? (
+                      <div className="muted small-text role-set-by">
+                        {t('users.roleSetBy', { provider: provider ?? '' })}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td>
+                    {account.signIn === 'sso' ? (
+                      provider
+                    ) : account.signIn === 'local' ? (
+                      t('users.signIn.local')
+                    ) : (
+                      <span className="muted">{t('users.signIn.none')}</span>
+                    )}
+                    {account.localOnly ? (
+                      <div className="small-text local-only">
+                        <span className="pill warn">{t('users.localOnly')}</span>
+                      </div>
+                    ) : null}
+                  </td>
                   <td>
                     <RowStatus account={account} />
                     {account.disabledAt ? (
@@ -455,6 +507,7 @@ export function AdminUsersPage() {
         <InviteDialog
           me={me}
           takenPersonIds={takenPersonIds}
+          inviteByEmail={accounts.data?.inviteByEmail}
           onClose={() => setInviting(false)}
           onCreated={(created, email) => {
             setInviting(false);
@@ -526,6 +579,22 @@ export function AdminUsersPage() {
             </button>
             <button className="button danger" type="button" onClick={() => void disable(pending.account)}>
               {t('users.disable.confirm')}
+            </button>
+          </div>
+        </Dialog>
+      ) : null}
+      {pending?.kind === 'unlinkIdentity' ? (
+        <Dialog
+          title={t('users.unlinkIdentity.title', { name: nameOf(pending.account), provider: provider ?? '' })}
+          onClose={closeUnlinkIdentity}
+        >
+          <p>{t('users.unlinkIdentity.body', { name: nameOf(pending.account), provider: provider ?? '' })}</p>
+          <div className="actions">
+            <button className="button" type="button" onClick={closeUnlinkIdentity}>
+              {t('common.cancel')}
+            </button>
+            <button className="button danger" type="button" onClick={() => void unlinkIdentity(pending.account)}>
+              {t('users.unlinkIdentity.confirm')}
             </button>
           </div>
         </Dialog>

@@ -204,6 +204,34 @@ function MailCard({ mail }: { mail: DeploymentStatus['mail'] }) {
   );
 }
 
+/** Single sign-on (step 56c): on or off, the issuer's host, the redirect URI, how the last discovery went. Never a secret. */
+function SsoCard({ sso }: { sso: DeploymentStatus['sso'] }) {
+  const pill = sso.discovery === 'ok' ? 'pill ok' : sso.discovery === 'failed' ? 'pill crit' : 'pill gray';
+  return (
+    <Card id="sso" title={t('deployment.sso')}>
+      <dl className="facts">
+        <dt>{t('deployment.sso.state')}</dt>
+        <dd data-status="sso">{sso.enabled ? t('deployment.sso.on') : t('deployment.sso.off')}</dd>
+        {sso.enabled ? (
+          <>
+            <dt>{t('deployment.sso.issuer')}</dt>
+            <dd className="mono">{sso.issuerHost ?? t('deployment.versions.unknown')}</dd>
+            <dt>{t('deployment.sso.redirectUri')}</dt>
+            <dd className="mono wrap-anywhere">{sso.redirectUri}</dd>
+            <dt>{t('deployment.sso.discovery')}</dt>
+            <dd>
+              <span className={pill} data-status="sso-discovery">
+                {t(`deployment.sso.discovery.${sso.discovery}`)}
+              </span>
+              {sso.discoveryAt ? <span className="muted small block">{when(sso.discoveryAt)}</span> : null}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+    </Card>
+  );
+}
+
 function UpdatesCard({ updateCheck }: { updateCheck: DeploymentStatus['updateCheck'] }) {
   return (
     <Card id="updates" title={t('deployment.updates')}>
@@ -281,6 +309,7 @@ function DeploymentCards() {
         <FilesCard files={d.files} />
         <BackupsCard backups={d.backups} />
         <MailCard mail={d.mail} />
+        <SsoCard sso={d.sso} />
         <UpdatesCard updateCheck={d.updateCheck} />
         <JobsCard jobs={d.jobs} />
       </div>

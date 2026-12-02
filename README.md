@@ -34,6 +34,8 @@ docker compose logs api     # look for "KinShip is not set up yet"
 
 To work on KinShip itself, use the development stack instead: `docker compose -f compose.dev.yml up --build`, then open <http://localhost:5173> (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
+Signing in with an OpenID Connect provider instead of KinShip passwords (single sign-on, tested with Authentik, with roles from the provider's groups) is optional and off unless you turn it on: see "Single sign-on" in [INSTALL.md](INSTALL.md).
+
 ## Inviting people, and locked out?
 
 Admins invite people under **account menu → Admin → Users**: by email when email is set up, or by copying a link (see [INSTALL.md](INSTALL.md)). With email set up, the sign-in page has **Forgot password?**, which emails a 1-hour reset link. An admin can also make a set-password link for someone who is locked out, and the account shows that an admin set it. A SuperAdmin who is locked out, or anyone when no admin can sign in and email cannot help, uses the command line: whoever runs the server can set a new password there. It asks for the password twice (nothing is shown), signs that account out everywhere and unlocks an account locked by "Secure my account":

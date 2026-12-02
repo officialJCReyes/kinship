@@ -33,6 +33,13 @@ const ready = (change: Partial<DeploymentStatus> = {}): DeploymentStatus => ({
   },
   mail: { provider: 'smtp', from: 'Hale Family Tree <tree@hale.example>', queued: 2, failedLastWeek: 1 },
   updateCheck: { enabled: true },
+  sso: {
+    enabled: false,
+    issuerHost: null,
+    redirectUri: 'https://tree.hale.example/api/auth/oidc/callback',
+    discovery: 'unknown',
+    discoveryAt: null,
+  },
   jobs: [
     {
       name: 'backups',
@@ -219,5 +226,34 @@ describe('the Deployment page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Account menu' }));
     const item = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Deployment' });
     expect(item.getAttribute('href')).toBe('/deployment');
+  });
+});
+
+describe('the single sign-on card (step 56c)', () => {
+  it('says on or off; on, the issuer host, the redirect URI and how discovery went, and never a secret', async () => {
+    open({
+      status: 200,
+      body: ready({
+        sso: {
+          enabled: true,
+          issuerHost: 'auth.hale.example',
+          redirectUri: 'https://tree.hale.example/api/auth/oidc/callback',
+          discovery: 'failed',
+          discoveryAt: '2026-11-30T12:00:00Z',
+        },
+      }),
+    });
+    const card = await region('Single sign-on');
+    expect(status('sso')).toBe('On: only the provider signs people in');
+    expect(fact(card, 'Provider').textContent).toBe('auth.hale.example');
+    expect(fact(card, 'Redirect URI').textContent).toBe('https://tree.hale.example/api/auth/oidc/callback');
+    expect(status('sso-discovery')).toBe('Could not be reached');
+  });
+
+  it('off: one line', async () => {
+    open({ status: 200, body: ready() });
+    const card = await region('Single sign-on');
+    expect(status('sso')).toBe('Off: people sign in with a KinShip password');
+    expect(within(card).queryByText('Redirect URI')).toBeNull();
   });
 });

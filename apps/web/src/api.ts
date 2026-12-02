@@ -4,6 +4,10 @@ import { enterMaintenance } from './lib/maintenance.js';
 import { reportVersionMismatch } from './lib/version-mismatch.js';
 import type {
   OidcStartRequest,
+  AccountEventsResponse,
+  LocalPasswordRequest,
+  SsoAdminStatus,
+  SsoDiscoveryReport,
   OidcStartResponse,
   SetupResult,
   AcceptLinkRequest,
@@ -259,6 +263,28 @@ export async function confirmReplacement(code: string): Promise<TotpEnrolConfirm
   return reply.body as TotpEnrolConfirmed;
 }
 
+// --- Single sign-on, the break glass from an SSO session (step 56b routes, step 56c screens) ---
+
+/** "Set a local password": the current one only when the account has one. Ends no session. */
+export async function setLocalPassword(request: LocalPasswordRequest): Promise<void> {
+  const reply = await send('POST', '/api/auth/local-password', request);
+  if (reply.status !== 204) fail('/api/auth/local-password', reply);
+}
+
+/** "Set up authenticator app" from an SSO session: a new key, shown once. */
+export async function startSsoTotpSetup(): Promise<TotpEnrolStart> {
+  const reply = await send('POST', '/api/auth/totp/setup', {});
+  if (reply.status !== 200) fail('/api/auth/totp/setup', reply);
+  return reply.body as TotpEnrolStart;
+}
+
+/** The new app's first code: the authenticator is live, ten recovery codes (shown once), a SuperAdmin when the groups say so. */
+export async function confirmSsoTotpSetup(code: string): Promise<TotpEnrolConfirmed> {
+  const reply = await send('POST', '/api/auth/totp/setup/confirm', { code });
+  if (reply.status !== 200) fail('/api/auth/totp/setup/confirm', reply);
+  return reply.body as TotpEnrolConfirmed;
+}
+
 export async function logout(): Promise<void> {
   const reply = await send('POST', '/api/auth/logout', {});
   if (reply.status !== 204) fail('/api/auth/logout', reply);
@@ -296,6 +322,37 @@ export async function fetchDeployment(signal?: AbortSignal): Promise<DeploymentS
   const reply = await send('GET', '/api/admin/deployment', undefined, signal);
   if (reply.status !== 200) fail('/api/admin/deployment', reply);
   return reply.body as DeploymentStatus;
+}
+
+/** Admin → Sign-in & SSO (SuperAdmin only; never the client secret). */
+export async function fetchSsoStatus(signal?: AbortSignal): Promise<SsoAdminStatus> {
+  const reply = await send('GET', '/api/admin/sso', undefined, signal);
+  if (reply.status !== 200) fail('/api/admin/sso', reply);
+  return reply.body as SsoAdminStatus;
+}
+
+/** "Test discovery": a fresh fetch of the issuer's discovery document. */
+export async function testSsoDiscovery(): Promise<SsoDiscoveryReport> {
+  const reply = await send('POST', '/api/admin/sso/test-discovery', {});
+  if (reply.status !== 200) fail('/api/admin/sso/test-discovery', reply);
+  return reply.body as SsoDiscoveryReport;
+}
+
+/** What the provider changed, newest first; `before` is the `next` of the page before. */
+export async function fetchAccountEvents(before?: string, signal?: AbortSignal): Promise<AccountEventsResponse> {
+  const query = new URLSearchParams({ limit: '20' });
+  if (before) query.set('before', before);
+  const path = `/api/admin/account-events?${query.toString()}`;
+  const reply = await send('GET', path, undefined, signal);
+  if (reply.status !== 200) fail('/api/admin/account-events', reply);
+  return reply.body as AccountEventsResponse;
+}
+
+/** Unlink: the account's identity of the provider goes and its SSO sessions end (SuperAdmin only, never yourself). */
+export async function unlinkIdentity(accountId: string): Promise<void> {
+  const path = `/api/admin/accounts/${encodeURIComponent(accountId)}/identity`;
+  const reply = await send('DELETE', path);
+  if (reply.status !== 204) fail(path, reply);
 }
 
 /** Admin → Storage & email: how email is set up and what the outbox holds (SuperAdmin only; never a secret). */

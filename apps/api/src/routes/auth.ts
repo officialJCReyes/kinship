@@ -175,15 +175,23 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     if (!request.user) return reply.code(401).send({ error: 'unauthenticated' });
     const me = await readMe(db, request.user.id);
     if (!me) return reply.code(401).send({ error: 'unauthenticated' });
-    // Step 56b: the groups of this SSO sign-in say SuperAdmin, but the account is not one yet. Say what it still needs.
+    // A session signed in through the provider (step 56b/56c): whether the break glass is ready (My settings), and, when the
+    // groups of this sign-in say SuperAdmin but the account is not one yet, what it still needs.
     const tokenHash = request.sessionTokenHash;
-    if (deps.oidc && tokenHash && me.user.role !== 'superadmin') {
+    if (deps.oidc && tokenHash) {
       const state = await ssoAccountState(db, tokenHash);
-      if (state?.superAdminByGroup) {
-        const missing: SuperAdminByGroup['missing'] = [];
-        if (state.passwordHash === null) missing.push('localPassword');
-        if (!state.hasTotp) missing.push('authenticator');
-        return { ...me, superAdminByGroup: { missing } } satisfies MeResponse;
+      if (state) {
+        const answer: MeResponse = {
+          ...me,
+          ssoAccount: { hasLocalPassword: state.passwordHash !== null, hasAuthenticator: state.hasTotp },
+        };
+        if (state.superAdminByGroup && me.user.role !== 'superadmin') {
+          const missing: SuperAdminByGroup['missing'] = [];
+          if (state.passwordHash === null) missing.push('localPassword');
+          if (!state.hasTotp) missing.push('authenticator');
+          answer.superAdminByGroup = { missing };
+        }
+        return answer;
       }
     }
     return me;

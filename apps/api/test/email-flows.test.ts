@@ -14,12 +14,14 @@ import type { FlowSetup } from './helpers/flows.js';
 const sha = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
 const NEW = 'a brand new passphrase';
 
+/** The reset requests' after-reply work (the app's resetRequests.track hook), so a test can wait for it. */
+const resetWork: Promise<void>[] = [];
 let s: FlowSetup;
 let n = 0;
 const address = () => `guest${(n += 1)}@hale.example`;
 
 beforeAll(async () => {
-  s = await flowSetup();
+  s = await flowSetup({ app: { resetRequests: { track: (work) => void resetWork.push(work) } } });
 }, 90_000);
 afterAll(() => s.close());
 beforeEach(async () => {
@@ -316,7 +318,8 @@ describe('privacy', () => {
     await s.as('superadmin', 'POST', `/api/admin/links/${made.body?.['linkId']}/resend`);
     const resent = linkIn((await s.flush())[0], 'invite');
     await post(s.t.app, '/api/auth/reset-request', { email: s.family.account.member.email });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The reset email is queued after the reply: wait for that work, never a fixed time.
+    await Promise.all(resetWork.splice(0));
     const reset = linkIn((await s.flush())[0], 'reset');
     await post(s.t.app, '/api/links/lookup', { token: reset });
     const log = s.logText();

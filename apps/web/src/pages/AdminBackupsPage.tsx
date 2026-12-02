@@ -18,6 +18,7 @@ import { t } from '../i18n.js';
 import { formatBytes, formatInstant } from '../lib/backups.js';
 import { startDownload } from '../lib/download.js';
 import { errorMessage } from '../lib/errors.js';
+import { LocalPasswordRequired, useLocalPasswordMissing } from '../components/LocalPasswordRequired.js';
 import { NotFoundPage } from './NotFoundPage.js';
 
 const FAILURES = new Set([
@@ -105,7 +106,9 @@ function StatusCard({
 function DownloadDialog({ item, onClose }: { item: BackupListItem; onClose: () => void }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const noLocalPassword = useLocalPasswordMissing(refusal);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -115,6 +118,7 @@ function DownloadDialog({ item, onClose }: { item: BackupListItem; onClose: () =
       startDownload(`/api/admin/backups/download?ticket=${encodeURIComponent(ticket)}`);
       onClose();
     } catch (failure) {
+      setRefusal(failure);
       setError(
         failure instanceof ApiError && failure.code === 'invalid_current_password'
           ? t('backups.download.wrong')
@@ -130,18 +134,22 @@ function DownloadDialog({ item, onClose }: { item: BackupListItem; onClose: () =
           <strong>{item.name}</strong>
         </p>
         <p className="muted">{t('backups.download.help')}</p>
-        <Field
-          label={t('backups.download.password')}
-          type="password"
-          name="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          error={error ?? undefined}
-          required
-        />
+        {noLocalPassword ? (
+          <LocalPasswordRequired />
+        ) : (
+          <Field
+            label={t('backups.download.password')}
+            type="password"
+            name="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            error={error ?? undefined}
+            required
+          />
+        )}
         <div className="row">
-          <button type="submit" className="button primary" disabled={busy || password === ''}>
+          <button type="submit" className="button primary" disabled={busy || password === '' || noLocalPassword}>
             {t('backups.download.start')}
           </button>
           <button type="button" className="button" onClick={onClose}>

@@ -22,6 +22,8 @@ export interface FlowDeps {
   mail: MailService | undefined;
   /** PUBLIC_URL, without a trailing slash. */
   publicUrl: string;
+  /** Single sign-on's provider name while it is on (step 56c): an invitation then says to continue with it. */
+  ssoProviderName?: string | null;
 }
 
 /** The tree's name when the database has none to give (a fresh install has one from setup). */
@@ -85,6 +87,8 @@ export async function queueInvitation(
       expires: '7 days',
       link: linkUrl(deps.publicUrl, 'invite', input.token),
       note: input.note,
+      // Chosen when the message is queued: an invitation sent while single sign-on is on is accepted through the provider.
+      provider: deps.ssoProviderName ?? null,
     },
     linkTokenHash: hashToken(input.token),
   });

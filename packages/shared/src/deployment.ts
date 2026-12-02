@@ -83,6 +83,16 @@ export interface DeploymentStatus {
     failedLastWeek: number;
   };
   updateCheck: { enabled: boolean };
+  /** Single sign-on (step 56c): never the secret or a discovery document. */
+  sso: {
+    enabled: boolean;
+    /** The issuer's host name only. */
+    issuerHost: string | null;
+    redirectUri: string;
+    /** How the api's last discovery went (it runs at start and again after an hour); unknown while off or not yet run. */
+    discovery: 'ok' | 'failed' | 'unknown';
+    discoveryAt: string | null;
+  };
   jobs: DeploymentJob[];
 }
 

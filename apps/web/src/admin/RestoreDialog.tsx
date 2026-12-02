@@ -10,6 +10,7 @@ import { Field } from '../components/Field.js';
 import { t } from '../i18n.js';
 import { formatBytes, formatInstant } from '../lib/backups.js';
 import { errorMessage } from '../lib/errors.js';
+import { LocalPasswordRequired, useLocalPasswordMissing } from '../components/LocalPasswordRequired.js';
 import { enterMaintenance } from '../lib/maintenance.js';
 
 /** Why a check was refused, as a sentence. A refusal that carries its own sentence (no path in it) shows that. */
@@ -36,6 +37,8 @@ export function RestoreDialog({ item, zone, onClose }: { item: BackupListItem; z
   const [word, setWord] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<unknown>(null);
+  const noLocalPassword = useLocalPasswordMissing(refusal);
   const when = formatInstant(item.modifiedAt, zone);
 
   // Bumped to check again (an expired ticket, a busy server): the effect below asks once per attempt.
@@ -76,6 +79,7 @@ export function RestoreDialog({ item, zone, onClose }: { item: BackupListItem; z
       enterMaintenance();
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 503 && failure.details.error === 'maintenance') return;
+      setRefusal(failure);
       setError(
         failure instanceof ApiError && failure.code === 'invalid_current_password'
           ? t('backups.download.wrong')
@@ -86,7 +90,7 @@ export function RestoreDialog({ item, zone, onClose }: { item: BackupListItem; z
     }
   };
 
-  const ready = check !== null && word === RESTORE_WORD && password !== '' && !busy;
+  const ready = check !== null && word === RESTORE_WORD && password !== '' && !busy && !noLocalPassword;
   return (
     <Dialog title={t('backups.restore.dialog.title', { when })} onClose={onClose}>
       <div className="stack">
@@ -160,15 +164,19 @@ export function RestoreDialog({ item, zone, onClose }: { item: BackupListItem; z
               {check.ownAccountMissing ? <li className="bad">{t('backups.restore.ownMissing')}</li> : null}
               {check.accounts === 0 ? <li className="bad">{t('backups.restore.noAccounts')}</li> : null}
             </ul>
-            <Field
-              label={t('backups.restore.password')}
-              type="password"
-              name="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
+            {noLocalPassword ? (
+              <LocalPasswordRequired />
+            ) : (
+              <Field
+                label={t('backups.restore.password')}
+                type="password"
+                name="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            )}
             <Field
               label={t('backups.restore.word')}
               type="text"

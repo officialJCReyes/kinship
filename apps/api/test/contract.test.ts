@@ -11,6 +11,7 @@ import {
   BACKUP_ERROR_CODES,
   BACKUP_ROUTES,
   DEPLOYMENT_ROUTES,
+  SSO_ADMIN_ROUTES,
   FILES_ROUTES,
   MAIL_ERROR_CODES,
   MAIL_HINTS,
@@ -69,6 +70,11 @@ describe('routes', () => {
   it('registers exactly the deployment route the shared package lists', () => {
     const mine = registered.filter((r) => /^\w+ \/api\/admin\/deployment/.test(r) && !r.startsWith('HEAD ')).sort();
     expect(mine).toEqual(DEPLOYMENT_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
+  });
+
+  it('registers exactly the SSO admin routes the shared package lists', () => {
+    const mine = registered.filter((r) => /^\w+ \/api\/admin\/sso/.test(r) && !r.startsWith('HEAD ')).sort();
+    expect(mine).toEqual(SSO_ADMIN_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
   });
 
   it('lists every route once', () => {

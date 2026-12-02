@@ -152,6 +152,8 @@ describe.each([
         (await post(t.app, '/api/auth/local-password', { newPassword: NEW_PASSWORD }, { cookie })).statusCode,
       ).toBe(204);
       expect((await me(t, cookie)).body['superAdminByGroup']).toEqual({ missing: ['authenticator'] });
+      // My settings reads the break glass from `me` (step 56c).
+      expect((await me(t, cookie)).body['ssoAccount']).toEqual({ hasLocalPassword: true, hasAuthenticator: false });
 
       const started = await post(t.app, '/api/auth/totp/setup', {}, { cookie });
       expect(started.statusCode).toBe(200);
@@ -193,6 +195,7 @@ describe.each([
       const now2 = await me(t, fresh);
       expect(now2.body.user.role).toBe('superadmin');
       expect(now2.body).not.toHaveProperty('superAdminByGroup');
+      expect(now2.body['ssoAccount']).toEqual({ hasLocalPassword: true, hasAuthenticator: true });
       const session = await sql`select stage, auth_method from sessions where token_hash in
         (select token_hash from sessions s join users u on u.id = s.user_id where u.email = 'dora@hale.example')`.execute(
         t.owner,

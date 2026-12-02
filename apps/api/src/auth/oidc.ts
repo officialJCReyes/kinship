@@ -164,6 +164,10 @@ export interface OidcServiceOptions {
 }
 
 export interface OidcService {
+  /** The settings (Admin → Sign-in & SSO reads them; the secret is never answered). */
+  readonly config: EnabledOidc;
+  /** The fetch it uses (Test discovery uses the same one). */
+  readonly fetch: typeof fetch;
   readonly providerName: string;
   readonly issuer: string;
   /** Group mapping is on (at least one OIDC_GROUP_* is set): the groups set the role at every sign-in (step 56b). */
@@ -174,6 +178,8 @@ export interface OidcService {
   readonly redirectUri: string;
   /** Starts discovery in the background (at startup). */
   warm(): void;
+  /** How the last discovery went, for the Deployment page (step 56c): never a document or an error text. */
+  discoveryState(): { status: 'ok' | 'failed' | 'unknown'; at: number | null };
   /** A new sign-in: the provider's address, and the value for the flow cookie. Throws OidcError('sso_unavailable'). */
   start(input: {
     ip: string;
@@ -236,9 +242,13 @@ export function createOidcService(options: OidcServiceOptions): OidcService {
   };
 
   return {
+    config,
+    fetch: fetchFn,
     providerName: config.providerName,
     issuer: config.issuer,
     mapping: config.mapping,
+    discoveryState: () =>
+      cached ? { status: cached.ok ? 'ok' : 'failed', at: cached.at } : { status: 'unknown', at: null },
     rolesFor: (groups) => groupRolesFor(groups, config.groups),
     redirectUri,
     warm() {
@@ -321,4 +331,79 @@ export function createOidcService(options: OidcServiceOptions): OidcService {
       };
     },
   };
+}
+
+/** What "Test discovery" found (step 56c). */
+export type DiscoveryReport =
+  | {
+      ok: true;
+      /** The document's `issuer` is exactly OIDC_ISSUER_URL, a trailing slash included (openid-client requires it). */
+      issuerMatches: boolean;
+      advertisedIssuer: string;
+      /** `groups` is in scopes_supported. */
+      groupsScope: boolean;
+      /** The groups claim (OIDC_GROUPS_CLAIM) is in claims_supported. */
+      groupsClaim: boolean;
+    }
+  | { ok: false; error: string };
+
+const DISCOVERY_MAX_BYTES = 1024 * 1024;
+
+/**
+ * A fresh fetch of the issuer's discovery document, for Admin → Sign-in & SSO's "Test discovery" (step 56c). It does not use
+ * or change the cached one sign-ins use, and it reports a mismatched issuer instead of refusing it. Errors are one line,
+ * cleaned of every secret (`secretTexts`), never a response body.
+ */
+export async function testDiscovery(input: {
+  issuer: string;
+  groupsClaim: string;
+  fetch?: typeof fetch;
+  secrets: string[];
+  timeoutMs?: number;
+}): Promise<DiscoveryReport> {
+  const clean = (message: string) => {
+    let text = message.replace(/\s+/g, ' ').trim().slice(0, 300);
+    for (const secret of input.secrets) if (secret !== '') text = text.split(secret).join('[redacted]');
+    return text;
+  };
+  let url: URL;
+  try {
+    url = new URL(input.issuer);
+  } catch {
+    return { ok: false, error: 'The issuer is not a valid address.' };
+  }
+  if (url.protocol !== 'https:') return { ok: false, error: 'The issuer must be an https:// address.' };
+  const where = `${input.issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`;
+  try {
+    const response = await (input.fetch ?? globalThis.fetch)(where, {
+      headers: { accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
+    });
+    if (!response.ok) return { ok: false, error: `The provider answered HTTP ${response.status}.` };
+    const text = await response.text();
+    if (text.length > DISCOVERY_MAX_BYTES) return { ok: false, error: 'The discovery document is too large.' };
+    let doc: unknown;
+    try {
+      doc = JSON.parse(text);
+    } catch {
+      return { ok: false, error: 'The discovery document is not JSON.' };
+    }
+    const record = typeof doc === 'object' && doc !== null ? (doc as Record<string, unknown>) : {};
+    const advertised = typeof record['issuer'] === 'string' ? record['issuer'] : '';
+    const list = (key: string) =>
+      Array.isArray(record[key]) ? (record[key] as unknown[]).filter((v): v is string => typeof v === 'string') : [];
+    return {
+      ok: true,
+      issuerMatches: advertised === input.issuer,
+      advertisedIssuer: clean(advertised),
+      groupsScope: list('scopes_supported').includes('groups'),
+      groupsClaim: list('claims_supported').includes(input.groupsClaim),
+    };
+  } catch (error) {
+    const name = error instanceof Error ? error.name : 'Error';
+    const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : '';
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: clean(`The provider could not be reached (${name}: ${message}${cause}).`) };
+  }
 }

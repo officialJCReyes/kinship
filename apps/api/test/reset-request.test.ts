@@ -141,8 +141,10 @@ describe('every address gets the same answer', () => {
   it('is the same when email is off; while single sign-on is on it is refused for every address (403)', async () => {
     const reference = fingerprint(await ask('nobody@hale.example'));
     await settle();
-    const off = await flowSetup({ config: { provider: 'off' } });
-    const sso = await flowSetup({ app: { oidc: mockOidcService(await createMockProvider()) } });
+    const work: Promise<void>[] = [];
+    const track = { resetRequests: { track: (w: Promise<void>) => void work.push(w) } };
+    const off = await flowSetup({ config: { provider: 'off' }, app: track });
+    const sso = await flowSetup({ app: { oidc: mockOidcService(await createMockProvider()), ...track } });
     try {
       for (const other of [off, sso]) {
         const response = await other.t.app.inject({
@@ -158,7 +160,8 @@ describe('every address gets the same answer', () => {
         } else {
           expect(fingerprint(response)).toEqual(reference);
         }
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        // Wait for the after-reply work itself (none starts for the 403), never a fixed time.
+        await Promise.all(work.splice(0));
         expect(await other.flush()).toEqual([]);
         expect(await outbox(other.t)).toEqual([]);
         expect((await sql`select 1 from account_links`.execute(other.t.owner)).rows).toEqual([]);

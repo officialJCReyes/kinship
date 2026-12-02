@@ -599,6 +599,8 @@ h3 {
 
 .stack {
   display: grid;
+  /* minmax(0, 1fr): a grid track is as wide as its widest content by default, so a wide table pushed the whole page sideways at 360 px. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -3420,4 +3422,39 @@ fieldset.link-children label {
 /* Single sign-on (step 56): the provider button is a full-width target of at least 36 px. */
 .sso-actions .button {
   min-height: 36px;
+}
+
+/* A long address (a redirect URI) breaks anywhere instead of widening the page at 360px. */
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+
+/* Single sign-on screens (step 56c): every control is a 36px tap target at 360px; the Copy status keeps its line. */
+.sso-admin .button,
+.two-step .button,
+.password-form .button,
+.break-glass-prompt a {
+  min-height: 36px;
+}
+.break-glass-prompt a {
+  display: inline-flex;
+  align-items: center;
+}
+.copy-state {
+  display: inline-block;
+  min-width: 8ch;
+  margin-left: 8px;
+}
+.sso-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sso-events li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.discovery-lines {
+  margin: 0;
+  padding-left: 20px;
 }

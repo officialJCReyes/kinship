@@ -234,6 +234,7 @@ async function main(): Promise<void> {
     jobs,
     publicUrl: config.publicUrl,
     ...(oidc ? { oidc } : {}),
+    ssoAdmin: { config: config.oidc, secrets: secretTexts(config) },
     updates: { checker, docs: loadBundledDocs() },
     sessions: { idleSeconds: config.sessionIdleSeconds, maxSeconds: config.sessionMaxSeconds },
   });
