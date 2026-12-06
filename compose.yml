@@ -80,7 +80,7 @@ services:
     restart: unless-stopped
 
   db:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_USER: ${DB_OWNER_USER:-kinship}
       # Only used the first time the database is created; see the note in .env.example.
