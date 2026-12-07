@@ -89,17 +89,19 @@ export interface MailTestStarted {
 // ---- Templates (53b) ----------------------------------------------------------------------------------------------------
 
 /** The templates 0.4 sends. `test` is fixed (it cannot be edited); the others have an editable subject, preview and blocks. */
-export const MAIL_TEMPLATE_IDS = ['invitation', 'password_reset', 'password_changed', 'test'] as const;
-export type MailTemplateId = (typeof MAIL_TEMPLATE_IDS)[number];
-
-/** Step 57's templates: listed as "Next", with no content, and they cannot be opened. */
-export const MAIL_RESERVED_TEMPLATE_IDS = [
+export const MAIL_TEMPLATE_IDS = [
+  'invitation',
+  'password_reset',
+  'password_changed',
   'birthday_today',
   'birthday_tomorrow',
   'birthday_week',
-  'weekly_digest',
-  'medical_edit',
+  'test',
 ] as const;
+export type MailTemplateId = (typeof MAIL_TEMPLATE_IDS)[number];
+
+/** Later templates: listed as "Next", with no content, and they cannot be opened. */
+export const MAIL_RESERVED_TEMPLATE_IDS = ['weekly_digest', 'medical_edit'] as const;
 export type MailReservedTemplateId = (typeof MAIL_RESERVED_TEMPLATE_IDS)[number];
 
 /** subject and preview: one line. heading: one line, never empty. text: paragraphs (a blank line starts one). list: one item per paragraph. */
@@ -120,7 +122,7 @@ export interface MailTemplateSummary {
   id: MailTemplateId | MailReservedTemplateId;
   /** False for the test email (fixed text). */
   editable: boolean;
-  /** Step 57's templates: no content yet ("Next"). */
+  /** A later template: no content yet ("Next"). */
   reserved: boolean;
   /** An admin changed at least one field. */
   overridden: boolean;

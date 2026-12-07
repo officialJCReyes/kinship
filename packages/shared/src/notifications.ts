@@ -3,7 +3,9 @@
 // Notifications (step 57, ADR 0045): the bell. A stored item holds ids and dates only; the words are written by the web app
 // from these facts, for the people the reader may see. The update notice is not stored: the api computes it on read, for a
 // SuperAdmin only.
+import { certainlyAdult } from './life-age.js';
 import type { NameParts } from './names.js';
+import type { PartialDate } from './people.js';
 import type { bannerLine } from './updates.js';
 
 export const NOTIFICATION_KINDS = ['birthday', 'remembrance', 'digest'] as const;
@@ -60,7 +62,150 @@ export interface MarkReadRequest {
   all?: boolean;
 }
 
+// ---- Who is mentioned, and on which day (57b) ------------------------------------------------------------------------------
+//
+// Pure rules on YYYY-MM-DD strings: "today" is the day in the install's notification time zone, worked out by the caller.
+// Who an account may SEE is not decided here: that is kinship_auth.notification_can_see_person (0033).
+
+/** How many days before a birthday each lead is sent. */
+export const LEAD_DAYS = { day: 0, '1d': 1, '1w': 7 } as const;
+export type SendLead = keyof typeof LEAD_DAYS;
+
+const FULL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** The day `days` after (or before, when negative) a YYYY-MM-DD day. */
+export function addDaysIso(day: string, days: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+const isLeap = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+
+/** The day a full date's anniversary is kept in `year`: 29 February is kept on 1 March when the year has none (ADR 0040). */
+export function anniversaryIn(date: string, year: number): string {
+  const monthDay = date.slice(5) === '02-29' && !isLeap(year) ? '03-01' : date.slice(5);
+  return `${String(year).padStart(4, '0')}-${monthDay}`;
+}
+
+/** The month-days (MM-DD) of stored dates whose anniversary falls on `day`. */
+export function monthDaysKeptOn(day: string): string[] {
+  const monthDay = day.slice(5);
+  return monthDay === '03-01' && !isLeap(Number(day.slice(0, 4))) ? ['03-01', '02-29'] : [monthDay];
+}
+
+export interface AnniversaryFacts {
+  birth: PartialDate | null;
+  death: PartialDate | null;
+  deceased: boolean;
+}
+
+/** Whether `date` is a full day, "exactly", with an anniversary on `occurrence` in a later year. */
+function fallsOn(date: PartialDate | null, occurrence: string): boolean {
+  if (!date || date.precision !== 'exactly' || !FULL_DATE.test(date.value)) return false;
+  const year = Number(occurrence.slice(0, 4));
+  return year > Number(date.value.slice(0, 4)) && anniversaryIn(date.value, year) === occurrence;
+}
+
+/**
+ * Whether a reminder made on `today` may name this person's birthday on `occurrence`: a living person, a full birth date
+ * "exactly", and certainly an adult on the day the reminder is made (someone turning 18 tomorrow is not yet).
+ */
+export function birthdayMentionable(person: AnniversaryFacts, occurrence: string, today: string): boolean {
+  if (person.deceased || person.death) return false;
+  return fallsOn(person.birth, occurrence) && certainlyAdult(person.birth, { value: today, precision: 'exactly' });
+}
+
+/** Whether `occurrence` is a remembrance day of this person: deceased, a full death date "exactly", a year or more ago. */
+export function remembranceMentionable(person: AnniversaryFacts, occurrence: string): boolean {
+  return person.deceased && fallsOn(person.death, occurrence);
+}
+
+// ---- Settings (57b) --------------------------------------------------------------------------------------------------------
+
+/** The six settings with a value: the install's defaults, or what is in force for an account. */
+export interface NotificationDefaults {
+  birthdayLead: BirthdayLead;
+  birthdayInApp: boolean;
+  birthdayEmail: boolean;
+  remembranceInApp: boolean;
+  /** Stored, but nothing sends a remembrance email yet, and no screen offers it. */
+  remembranceEmail: boolean;
+  /** The weekly digest (57c). */
+  digest: boolean;
+}
+
+/** An account's own choices; null follows the install default. */
+export type NotificationChoices = { [K in keyof NotificationDefaults]: NotificationDefaults[K] | null };
+
+export const NOTIFICATION_SETTING_NAMES = [
+  'birthdayLead',
+  'birthdayInApp',
+  'birthdayEmail',
+  'remembranceInApp',
+  'remembranceEmail',
+  'digest',
+] as const;
+
+/** What is in force for an account: its own choice where it made one, else the default. */
+export function effectiveNotifications(own: NotificationChoices, defaults: NotificationDefaults): NotificationDefaults {
+  return {
+    birthdayLead: own.birthdayLead ?? defaults.birthdayLead,
+    birthdayInApp: own.birthdayInApp ?? defaults.birthdayInApp,
+    birthdayEmail: own.birthdayEmail ?? defaults.birthdayEmail,
+    remembranceInApp: own.remembranceInApp ?? defaults.remembranceInApp,
+    remembranceEmail: own.remembranceEmail ?? defaults.remembranceEmail,
+    digest: own.digest ?? defaults.digest,
+  };
+}
+
+/** GET and PUT /api/notifications/settings answer this; the PUT body is `choices`, all six. */
+export interface NotificationSettingsResponse {
+  choices: NotificationChoices;
+  defaults: NotificationDefaults;
+  /** Whether email is set up; when it is not, the email options are not shown. */
+  mail: boolean;
+}
+
+/** The part of the install defaults the Admin card edits. */
+export interface NotificationDefaultsPatch {
+  birthdayLead?: BirthdayLead;
+  birthdayInApp?: boolean;
+  birthdayEmail?: boolean;
+  remembranceInApp?: boolean;
+  /** An IANA zone, or null to follow the api's TZ (else UTC). */
+  timeZone?: string | null;
+}
+
+/** GET and PUT /api/admin/notification-defaults (SuperAdmin only). */
+export interface NotificationDefaultsResponse {
+  defaults: NotificationDefaults;
+  /** The zone chosen here, or null. */
+  timeZone: string | null;
+  /** The api's TZ, else UTC: what applies while `timeZone` is null. */
+  installTimeZone: string;
+  mail: boolean;
+}
+
+/** The app_settings key of the notification time zone (decision 14). The others are in 0033's notification_defaults(). */
+export const NOTIFICATION_TIME_ZONE_KEY = 'notifications.time_zone';
+export const NOTIFICATION_DEFAULT_KEYS = {
+  birthdayLead: 'notifications.birthday_lead',
+  birthdayInApp: 'notifications.birthday_in_app',
+  birthdayEmail: 'notifications.birthday_email',
+  remembranceInApp: 'notifications.remembrance_in_app',
+} as const;
+
+/** The hour (in the notification time zone) from which a day's reminders are sent. */
+export const NOTIFICATION_SEND_HOUR = 8;
+
 export const NOTIFICATION_ROUTES = [
   { method: 'GET', path: '/api/notifications' },
   { method: 'POST', path: '/api/notifications/read' },
+  { method: 'GET', path: '/api/notifications/settings' },
+  { method: 'PUT', path: '/api/notifications/settings' },
+] as const;
+
+export const NOTIFICATION_ADMIN_ROUTES = [
+  { method: 'GET', path: '/api/admin/notification-defaults', access: 'superadmin' },
+  { method: 'PUT', path: '/api/admin/notification-defaults', access: 'superadmin' },
 ] as const;

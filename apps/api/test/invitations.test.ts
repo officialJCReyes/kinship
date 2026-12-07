@@ -51,12 +51,13 @@ const parse = (response: { statusCode: number; body: string }) => ({
 
 describe('routes and messages', () => {
   it('registers exactly the account routes the shared package lists', () => {
-    // The backup, files, mail, deployment and SSO routes (also under /api/admin) have their own tables and checks in contract.test.ts.
+    // The backup, files, mail, deployment, SSO and notification routes (also under /api/admin) have their own tables and checks
+    // in contract.test.ts.
     const mine = registered
       .filter(
         (r) =>
           /^\w+ \/api\/(admin|links)\//.test(r) &&
-          !/\/api\/admin\/(backups|files|mail|deployment|sso)/.test(r) &&
+          !/\/api\/admin\/(backups|files|mail|deployment|sso|notification)/.test(r) &&
           !r.startsWith('HEAD '),
       )
       .sort();

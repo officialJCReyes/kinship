@@ -5,6 +5,10 @@ import { reportVersionMismatch } from './lib/version-mismatch.js';
 import type {
   OidcStartRequest,
   MarkReadRequest,
+  NotificationChoices,
+  NotificationDefaultsPatch,
+  NotificationDefaultsResponse,
+  NotificationSettingsResponse,
   NotificationsResponse,
   AccountEventsResponse,
   LocalPasswordRequest,
@@ -953,6 +957,32 @@ export async function fetchNotifications(before?: string, signal?: AbortSignal):
 export async function markNotificationsRead(request: MarkReadRequest): Promise<void> {
   const reply = await send('POST', '/api/notifications/read', request);
   if (reply.status !== 200) fail('/api/notifications/read', reply);
+}
+
+export async function fetchNotificationSettings(signal?: AbortSignal): Promise<NotificationSettingsResponse> {
+  const reply = await send('GET', '/api/notifications/settings', undefined, signal);
+  if (reply.status !== 200) fail('/api/notifications/settings', reply);
+  return reply.body as NotificationSettingsResponse;
+}
+
+export async function saveNotificationSettings(choices: NotificationChoices): Promise<NotificationSettingsResponse> {
+  const reply = await send('PUT', '/api/notifications/settings', choices);
+  if (reply.status !== 200) fail('/api/notifications/settings', reply);
+  return reply.body as NotificationSettingsResponse;
+}
+
+export async function fetchNotificationDefaults(signal?: AbortSignal): Promise<NotificationDefaultsResponse> {
+  const reply = await send('GET', '/api/admin/notification-defaults', undefined, signal);
+  if (reply.status !== 200) fail('/api/admin/notification-defaults', reply);
+  return reply.body as NotificationDefaultsResponse;
+}
+
+export async function saveNotificationDefaults(
+  patch: NotificationDefaultsPatch,
+): Promise<NotificationDefaultsResponse> {
+  const reply = await send('PUT', '/api/admin/notification-defaults', patch);
+  if (reply.status !== 200) fail('/api/admin/notification-defaults', reply);
+  return reply.body as NotificationDefaultsResponse;
 }
 
 export async function dismissUpdate(request: UpdateDismissRequest): Promise<void> {

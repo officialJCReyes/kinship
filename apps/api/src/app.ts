@@ -78,6 +78,8 @@ export interface AppOptions {
   mail?: MailService;
   /** The api's job runner, for each job's last run on the Deployment page. Without it the page lists no jobs. */
   jobs?: Pick<JobRunner, 'records'>;
+  /** The api's TZ, else UTC: the notification time zone while Admin has chosen none (default UTC). */
+  installTimeZone?: string;
   /** PUBLIC_URL: what links in emails start with (default http://localhost:8080). */
   publicUrl?: string;
   /**
@@ -492,8 +494,14 @@ export function buildApp(options: AppOptions): FastifyInstance {
         oidc: options.oidc,
       }),
     );
-    // Own scope: the bell (step 57a). Any signed-in account; never cached.
-    void routes.register(async (notifications) => registerNotificationRoutes(notifications, limit, { version }));
+    // Own scope: the bell and its settings (step 57). Any signed-in account (the defaults: SuperAdmin); never cached.
+    void routes.register(async (notifications) =>
+      registerNotificationRoutes(notifications, limit, {
+        version,
+        mail: options.mail,
+        installTimeZone: options.installTimeZone ?? 'UTC',
+      }),
+    );
     // Own scope: the update routes check their own roles (SuperAdmin, and for What's new any admin) and are never cached.
     if (options.updates) {
       const service = options.updates;

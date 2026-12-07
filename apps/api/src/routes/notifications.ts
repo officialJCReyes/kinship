@@ -3,19 +3,34 @@
 // The bell (step 57a, ADR 0045): GET /api/notifications gives the unread count, the update notice (a SuperAdmin only, computed
 // from the update check and the account's dismissed version, never stored) and a page of the account's stored items. Every
 // read and write goes through a kinship_auth function that works for the signed-in account only. A GET never starts a check.
-import { bannerLine, bannerVisible, offeredRange } from '@kinship/shared';
+import { BIRTHDAY_LEADS, NOTIFICATION_SETTING_NAMES, bannerLine, bannerVisible, offeredRange } from '@kinship/shared';
 import type {
   MarkReadRequest,
   NotificationItem,
+  NotificationChoices,
+  NotificationDefaultsPatch,
+  NotificationDefaultsResponse,
   NotificationKind,
   NotificationLead,
+  NotificationSettingsResponse,
   NotificationsResponse,
   UpdateNotice,
 } from '@kinship/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
-import type { QueryExecutorProvider } from 'kysely';
+import type { QueryExecutorProvider, Transaction } from 'kysely';
+import { requireSuperAdmin } from '../auth/guards.js';
+import type { Database } from '../db.js';
 import { ApiError, badRequest } from '../errors.js';
+import type { MailService } from '../mail/outbox.js';
+import {
+  isTimeZone,
+  readNotificationChoices,
+  readNotificationDefaults,
+  readStoredTimeZone,
+  writeNotificationChoices,
+  writeNotificationDefaults,
+} from '../notifications/settings.js';
 import { isUuid } from '../people/store.js';
 import { readUpdateSettings } from '../updates/settings.js';
 import { readCheckState } from '../updates/state.js';
@@ -73,7 +88,11 @@ export function toItem(row: ItemRow): NotificationItem {
 
 export interface NotificationRouteDeps {
   version: VersionInfo;
+  mail: MailService | undefined;
+  installTimeZone: string;
 }
+
+const flag = { type: ['boolean', 'null'] } as const;
 
 /** The update notice for a SuperAdmin: the offered range, unless the account dismissed that version or the check is off. */
 async function updateNotice(trx: QueryExecutorProvider, userId: string, running: string): Promise<UpdateNotice | null> {
@@ -172,6 +191,92 @@ export function registerNotificationRoutes(app: FastifyInstance, limit: RouteLim
       });
       void reply.code(200);
       return { marked };
+    },
+  );
+
+  const mailOn = () => deps.mail?.isConfigured() === true;
+
+  const settingsOf = async (trx: Transaction<Database>): Promise<NotificationSettingsResponse> => ({
+    choices: await readNotificationChoices(trx),
+    defaults: await readNotificationDefaults(trx),
+    mail: mailOn(),
+  });
+
+  // The account's own choices (57b). null follows the install default. The body is the whole set, so a form saves what it shows.
+  app.get('/api/notifications/settings', { config: limit }, async (request): Promise<NotificationSettingsResponse> => {
+    if (!request.user) throw new ApiError(401, 'unauthenticated');
+    return request.withTransaction(settingsOf);
+  });
+
+  app.put(
+    '/api/notifications/settings',
+    {
+      config: limit,
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: [...NOTIFICATION_SETTING_NAMES],
+          properties: {
+            birthdayLead: { enum: [...BIRTHDAY_LEADS, null] },
+            birthdayInApp: flag,
+            birthdayEmail: flag,
+            remembranceInApp: flag,
+            remembranceEmail: flag,
+            digest: flag,
+          },
+        },
+      },
+    },
+    async (request): Promise<NotificationSettingsResponse> => {
+      if (!request.user) throw new ApiError(401, 'unauthenticated');
+      return request.withTransaction(async (trx) => {
+        await writeNotificationChoices(trx, request.body as NotificationChoices);
+        return settingsOf(trx);
+      });
+    },
+  );
+
+  // The install's defaults and time zone (57b): SuperAdmin only.
+  const adminDefaults = async (trx: Transaction<Database>): Promise<NotificationDefaultsResponse> => ({
+    defaults: await readNotificationDefaults(trx),
+    timeZone: await readStoredTimeZone(trx),
+    installTimeZone: deps.installTimeZone,
+    mail: mailOn(),
+  });
+
+  app.get(
+    '/api/admin/notification-defaults',
+    { config: limit, onRequest: async (request) => void requireSuperAdmin(request) },
+    async (request): Promise<NotificationDefaultsResponse> => request.withTransaction(adminDefaults),
+  );
+
+  app.put(
+    '/api/admin/notification-defaults',
+    {
+      config: limit,
+      onRequest: async (request) => void requireSuperAdmin(request),
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            birthdayLead: { enum: [...BIRTHDAY_LEADS] },
+            birthdayInApp: { type: 'boolean' },
+            birthdayEmail: { type: 'boolean' },
+            remembranceInApp: { type: 'boolean' },
+            timeZone: { type: ['string', 'null'], maxLength: 64 },
+          },
+        },
+      },
+    },
+    async (request): Promise<NotificationDefaultsResponse> => {
+      const patch = request.body as NotificationDefaultsPatch;
+      if (typeof patch.timeZone === 'string' && !isTimeZone(patch.timeZone)) throw badRequest('invalid_request');
+      return request.withTransaction(async (trx) => {
+        await writeNotificationDefaults(trx, patch, request.user!.id);
+        return adminDefaults(trx);
+      });
     },
   );
 }

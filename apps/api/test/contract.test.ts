@@ -17,6 +17,7 @@ import {
   MAIL_HINTS,
   MAIL_ROUTES,
   MEDIA_ERROR_CODES,
+  NOTIFICATION_ADMIN_ROUTES,
   NOTIFICATION_ERROR_CODES,
   NOTIFICATION_ROUTES,
   en,
@@ -82,6 +83,8 @@ describe('routes', () => {
   it('registers exactly the notification routes the shared package lists', () => {
     const mine = registered.filter((r) => /^\w+ \/api\/notifications/.test(r) && !r.startsWith('HEAD ')).sort();
     expect(mine).toEqual(NOTIFICATION_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
+    const admin = registered.filter((r) => /^\w+ \/api\/admin\/notification/.test(r) && !r.startsWith('HEAD ')).sort();
+    expect(admin).toEqual(NOTIFICATION_ADMIN_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
   });
 
   it('lists every route once', () => {

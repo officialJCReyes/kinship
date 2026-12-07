@@ -915,3 +915,16 @@ export interface RelationshipResponse extends Omit<RelationshipFacts, 'blood' | 
   people: Record<string, RelPerson>;
   labels: RelationshipPairLabel[];
 }
+
+/**
+ * The admin's own word that replaces a derived step title (Stepmother, Stepbrother; ADR 0010), as typed, from the first person's
+ * side: what the second person is to them. Null for any other result, or with no such label.
+ */
+export function customStepTitle(result: Pick<RelationshipResponse, 'stepTitle' | 'labels'>): string | null {
+  if (!result.stepTitle) return null;
+  for (const entry of result.labels) {
+    if (entry.direction === 'from') return entry.label;
+    if (entry.reverseLabel) return entry.reverseLabel;
+  }
+  return null;
+}
