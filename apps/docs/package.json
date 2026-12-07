@@ -14,9 +14,9 @@
     "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.1",
-    "astro": "^7.4.13",
-    "starlight-links-validator": "^0.27.0"
+    "@astrojs/starlight": "^0.43.2",
+    "astro": "^7.4.14",
+    "starlight-links-validator": "^0.27.1"
   },
   "devDependencies": {
     "github-slugger": "^2.0.0"
