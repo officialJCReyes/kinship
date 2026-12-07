@@ -4,6 +4,32 @@ Notes for upgrading from one release to the next, newest first. Read the section
 
 ## Unreleased (will become 0.4.0)
 
+### Edit your compose.yml: the database healthcheck
+
+Your `compose.yml` is your own copy, so an update does not change it. Replace the `healthcheck:` of the `db` service. The old one:
+
+```yaml
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+```
+
+The new one (or copy the new `compose.yml` from the release, if you have not changed yours):
+
+```yaml
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', '${DB_OWNER_USER:-kinship}', '-d', '${DB_NAME:-kinship}', '-t', '3']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+```
+
+**Why:** the old check ran `pg_isready` through a shell. On a slow or busy machine (a Raspberry Pi, a NAS) a check can run out of time; Docker then stops the shell, the `pg_isready` it started is left behind, and when that ends Postgres takes it for a crashed part of itself: it **ends every open connection and restarts** (the database log says `untracked child process ... exited with exit code 2`). Requests in progress fail, and nothing is lost. The new check runs `pg_isready` directly and lets it give up after 3 seconds, before Docker would stop it. Make the change when you change `KINSHIP_VERSION`; `docker compose pull && docker compose up -d` picks up both. A `compose.override.yml` or your own compose file with a `pg_isready` healthcheck needs the same change.
+
 ### The bell: migration 0033 (nothing to do)
 
 0.4.0 adds a bell in the header (step 57). Migration 0033 only adds: one table (`notifications`: who is told about what, ids and dates only), six empty columns on `users` (each person's own notification choices; empty means "follow the install default") and database functions. Nothing existing changes and nothing needs setting up. The weekly digest comes in a later step of 0.4.0 and is **off unless a SuperAdmin or the person turns it on**.

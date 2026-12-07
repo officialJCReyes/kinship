@@ -59,11 +59,13 @@ jobs:
           POSTGRES_DB: kinship
         ports:
           - 5433:5432
+        # --health-cmd always runs through a shell, so it starts with exec (see the db healthcheck in compose.yml).
         options: >-
-          --health-cmd "pg_isready -U kinship -d kinship"
+          --health-cmd "exec pg_isready -U kinship -d kinship -t 3"
           --health-interval 5s
-          --health-timeout 3s
+          --health-timeout 5s
           --health-retries 10
+          --health-start-period 60s
     env:
       TEST_DB_HOST: 127.0.0.1
       TEST_DB_PORT: '5433'
