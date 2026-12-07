@@ -2,6 +2,38 @@
 
 All notable changes to KinShip are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0](https://github.com/officialJCReyes/kinship/compare/v0.3.0...v0.4.0) (2026-12-07)
+
+
+### Features
+
+* **api:** email flows for invitations, reset requests and the password-changed notice (step 54a) ([#299](https://github.com/officialJCReyes/kinship/issues/299)) ([95dbf75](https://github.com/officialJCReyes/kinship/commit/95dbf75af938f1f87ff6400092d8639afb3a6afd))
+* **api:** email templates with admin-edited text, previews and test sends (step 53b-api) ([#295](https://github.com/officialJCReyes/kinship/issues/295)) ([8f0eaa1](https://github.com/officialJCReyes/kinship/commit/8f0eaa11baf87413756cc4a8727b1db485496825))
+* **api:** send email through Resend or SMTP from an outbox (step 53a) ([#293](https://github.com/officialJCReyes/kinship/issues/293)) ([0efbc48](https://github.com/officialJCReyes/kinship/commit/0efbc488aea94530c9540bdd745dc48514cfe6b2))
+* group roles and the SSO side of the break glass (step 56b) ([#310](https://github.com/officialJCReyes/kinship/issues/310)) ([a075da1](https://github.com/officialJCReyes/kinship/commit/a075da13d3bd31936e6771a3030cc03b69288aa1))
+* notifications, the bell and migration 0033 (step 57a) ([#312](https://github.com/officialJCReyes/kinship/issues/312)) ([a904fdd](https://github.com/officialJCReyes/kinship/commit/a904fddc991d92b15dda78d03f6ce0041dda0551))
+* **notifications:** birthdays, remembrance days and settings (57b) ([#313](https://github.com/officialJCReyes/kinship/issues/313)) ([2b4e1f3](https://github.com/officialJCReyes/kinship/commit/2b4e1f3a413d9c90fadd60ab5859daafb60c4d7b))
+* single sign-on screens and the e2e SSO stack (step 56c) ([#311](https://github.com/officialJCReyes/kinship/issues/311)) ([cd5b0c2](https://github.com/officialJCReyes/kinship/commit/cd5b0c26ebd939296648bbca4d8088cec71fcc2f))
+* single sign-on with OpenID Connect, enforced (step 56a) ([#309](https://github.com/officialJCReyes/kinship/issues/309)) ([4289bb0](https://github.com/officialJCReyes/kinship/commit/4289bb0922db9e13565e555cc8dbe2f966f8edc3))
+* the Deployment page and the email docs (step 53c) ([#298](https://github.com/officialJCReyes/kinship/issues/298)) ([b6f67cc](https://github.com/officialJCReyes/kinship/commit/b6f67cc7f1cb36f91dd900e1cd0a0253e7eb2a8d))
+* two-step sign-in (TOTP) for every SuperAdmin (step 55b) ([#306](https://github.com/officialJCReyes/kinship/issues/306)) ([a53e819](https://github.com/officialJCReyes/kinship/commit/a53e8196808edd7ea46ecdc40afa8e4e678635d0))
+* two-step sign-in in My settings (step 55c) ([#307](https://github.com/officialJCReyes/kinship/issues/307)) ([38a9d59](https://github.com/officialJCReyes/kinship/commit/38a9d590962ade28070cea3f9c9215eb1e941653))
+* **web:** Admin &gt; Emails edits the email wording with a live preview (step 53b-web) ([#296](https://github.com/officialJCReyes/kinship/issues/296)) ([3a63692](https://github.com/officialJCReyes/kinship/commit/3a6369224c2f48ef66526c9984a54b8217894a01))
+* **web:** Admin &gt; Storage & email shows email status and sends a test (step 53a-web) ([#294](https://github.com/officialJCReyes/kinship/issues/294)) ([eb50950](https://github.com/officialJCReyes/kinship/commit/eb50950639b8591e8d7b58cb467515554cd20a2c))
+* **web:** invitations and password resets by email, and an SMTP catcher for e2e (step 54b) ([#304](https://github.com/officialJCReyes/kinship/issues/304)) ([cd23790](https://github.com/officialJCReyes/kinship/commit/cd237905fcf2e6d8542226fbe792bdf206052fb4))
+* **web:** person panel says who someone is to you and links to FamilySearch ([#285](https://github.com/officialJCReyes/kinship/issues/285)) ([6c36b03](https://github.com/officialJCReyes/kinship/commit/6c36b033b213872d4675345746544f706bc3b325))
+* **web:** person panel shows born and died lines with ages, and icon actions ([#283](https://github.com/officialJCReyes/kinship/issues/283)) ([fc1faff](https://github.com/officialJCReyes/kinship/commit/fc1faffee8ffd7414fe0466ecb7ee75983da124d))
+* **web:** person panel View family button and More menu ([#286](https://github.com/officialJCReyes/kinship/issues/286)) ([8050430](https://github.com/officialJCReyes/kinship/commit/8050430242a266db556249949914f035743407c3))
+
+
+### Bug Fixes
+
+* **api:** refuse a placeholder as a parent in POST /api/people/:id/parents ([#287](https://github.com/officialJCReyes/kinship/issues/287)) ([fab86d4](https://github.com/officialJCReyes/kinship/commit/fab86d429b1b0effe94bb4c4a38aa728e69f8764))
+* **api:** sign-in counts failures per account and address, and slows an attacked account instead of locking it ([#227](https://github.com/officialJCReyes/kinship/issues/227)) ([#291](https://github.com/officialJCReyes/kinship/issues/291)) ([0309e9f](https://github.com/officialJCReyes/kinship/commit/0309e9ff7ff2adc4f53273eeb96086a19c1e7ad3))
+* **compose:** stop the Postgres healthcheck from orphaning pg_isready ([#318](https://github.com/officialJCReyes/kinship/issues/318)) ([c427b33](https://github.com/officialJCReyes/kinship/commit/c427b33edfef75a3f7c6d51087ccb8beaaa20c63))
+* save the update-check choice in the setup request ([#308](https://github.com/officialJCReyes/kinship/issues/308)) ([024d881](https://github.com/officialJCReyes/kinship/commit/024d881aa1331d55cf51b27ade877417c81fe86a))
+* **web:** keep dialogs inside a 360 px window, with 36 px close buttons ([#288](https://github.com/officialJCReyes/kinship/issues/288)) ([f80a0a4](https://github.com/officialJCReyes/kinship/commit/f80a0a496e476646ae4ee308b53adb978922a724))
+
 ## [0.3.0] - 2026-11-24
 
 **KinShip 0.3.0, "See the family".** New charts, a relationship finder, search, photos, account management and Restore from the app. **It changes the database (migrations 0017 to 0024) and some defaults: back up first and read [UPGRADE.md](https://github.com/officialJCReyes/kinship/blob/main/UPGRADE.md) before updating from 0.2.1.** Photos need a file key and a `./data/files` folder. From a 0.3.0 release candidate it is an image update.
