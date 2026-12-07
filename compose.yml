@@ -89,12 +89,17 @@ services:
     volumes:
       # Postgres 18 images keep data in a version folder under /var/lib/postgresql.
       - kinship-db:/var/lib/postgresql
+    # pg_isready runs on its own, never through a shell: when a check runs out of time Docker kills only the process it
+    # started, and a pg_isready left behind by a killed shell is taken by Postgres for a crashed backend, which makes it end
+    # every connection and recover. -t 3 makes pg_isready give up before Docker's 5s, so Docker has nothing to kill.
+    # start_period only gives a slow first start (a Raspberry Pi creating the database) longer before failures count; a
+    # healthy answer still counts at once.
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      test: ['CMD', 'pg_isready', '-U', '${DB_OWNER_USER:-kinship}', '-d', '${DB_NAME:-kinship}', '-t', '3']
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 10
-      start_period: 10s
+      start_period: 60s
     restart: unless-stopped
 
 volumes:
