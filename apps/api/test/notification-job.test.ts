@@ -479,7 +479,12 @@ describe('the settings routes', () => {
     });
     const cleared = await s.as('superadmin', 'PUT', '/api/admin/notification-defaults', { timeZone: null });
     expect(cleared.body).toMatchObject({ timeZone: null, defaults: { birthdayLead: '1d' } });
-    for (const bad of [{ timeZone: 'Mars/Olympus' }, { birthdayLead: 'month' }, { digest: true }]) {
+    for (const bad of [
+      { timeZone: 'Mars/Olympus' },
+      { birthdayLead: 'month' },
+      { digest: 'yes' },
+      { remembranceEmail: true },
+    ]) {
       expect((await s.as('superadmin', 'PUT', '/api/admin/notification-defaults', bad)).status).toBe(400);
     }
   });

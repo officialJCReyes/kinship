@@ -14,12 +14,20 @@
 //     account as the signed-in user, so a non-superuser owner meets row-level security as that account.
 //   * Corrections: every tick, a reminder that no longer holds (a birth year corrected to a child's, a person marked deceased, a
 //     date changed) leaves the bell. The row stays, so nothing is emailed twice.
+//   * The weekly digest (step 57c): on Sunday from 18:00 in the same zone, by email only, to the accounts that turned it on. Its
+//     birthdays are those from that Sunday to Saturday; what is new is what was added from the previous Sunday 18:00 to this
+//     Sunday 18:00, two fixed instants, so a run at 18:00 and one at 23:00 say the same. One row per account per week (the
+//     Sunday, lead 'week', not in the bell) with the email queued in the same transaction; a week with nothing in it is recorded
+//     and not sent. A Sunday evening the api missed is not made up on Monday.
 import {
+  DIGEST_SEND_HOUR,
   LEAD_DAYS,
   NOTIFICATION_SEND_HOUR,
   addDaysIso,
   birthdayMentionable,
   createTranslator,
+  digestMentionable,
+  digestWeek,
   customStepTitle,
   displayName,
   effectiveNotifications,
@@ -47,7 +55,7 @@ import type { Database, UntypedDb } from '../db.js';
 import type { Job, JobLog } from '../jobs/runner.js';
 import { enqueueTemplate } from '../mail/enqueue.js';
 import type { MailService } from '../mail/outbox.js';
-import type { BirthdayPerson } from '../mail/templates/index.js';
+import type { BirthdayPerson, DigestNewPerson, DigestPhotoPerson } from '../mail/templates/index.js';
 import { relationshipBetween } from '../people/relationship.js';
 import { USER_SETTING } from '../request-context.js';
 import { readNotificationChoices, readNotificationDefaults, readStoredTimeZone } from './settings.js';
@@ -73,6 +81,8 @@ export interface NotificationRun {
   created: number;
   emails: number;
   hidden: number;
+  /** The weekly digest: the Sunday it was made for (null when none was due), the rows made and the emails queued. */
+  digest: { week: string | null; created: number; emails: number };
 }
 
 export async function databaseClock(db: UntypedDb): Promise<Date> {
@@ -172,6 +182,25 @@ async function remember(
   return result.rows[0]?.id ?? null;
 }
 
+const ymd = (day: string) => day.split('-').map(Number) as [number, number, number];
+
+/** The instant a wall-clock time happens on a YYYY-MM-DD day in a zone. */
+const instantOn = (day: string, hour: number, zone: string) => {
+  const [y, m, d] = ymd(day);
+  return zonedInstant(y, m, d, hour, 0, zone);
+};
+
+const nameOf = (recipient: Recipient, person: PersonRow) =>
+  displayName(nameParts(person), {
+    nameForm: recipient.name_form,
+    showPrefix: recipient.show_prefix,
+    showSuffix: recipient.show_suffix,
+  });
+
+async function treeName(trx: Transaction<Database>): Promise<string> {
+  return (await sql<{ name: string }>`select name from family_tree limit 1`.execute(trx)).rows[0]?.name ?? 'family';
+}
+
 function weekdayDate(day: string, format: DateFormat): string {
   const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
   return `${t(`date.weekdayLong.${weekday}` as MessageKey)}, ${formatPartialDate({ value: day }, format, t)}`;
@@ -192,10 +221,30 @@ async function relationshipWord(
   return word.charAt(0).toLowerCase() + word.slice(1);
 }
 
+/** A birthday card's facts for this account. */
+async function birthdayPerson(
+  trx: Transaction<Database>,
+  recipient: Recipient,
+  person: PersonRow,
+  occurrence: string,
+  publicUrl: string,
+): Promise<BirthdayPerson> {
+  return {
+    name: nameOf(recipient, person),
+    given: person.given_name,
+    relationship: await relationshipWord(trx, recipient, person.id),
+    age: Number(occurrence.slice(0, 4)) - Number(person.birth_date!.slice(0, 4)),
+    date: weekdayDate(occurrence, recipient.date_format),
+    link: `${publicUrl}/people/${person.id}`,
+  };
+}
+
 export function createNotificationJob(deps: NotificationJobDeps): Job & { runOnce(): Promise<NotificationRun> } {
   const publicUrl = deps.publicUrl.replace(/\/+$/, '');
   /** The day and zone already made since this process started: a run is cheap to repeat, but pointless. */
   let done: string | null = null;
+  /** The same for the weekly digest: the Sunday and zone. */
+  let digestDone: string | null = null;
 
   /** Queues the emails for the birthdays this transaction made. Returns how many. */
   async function email(
@@ -208,26 +257,15 @@ export function createNotificationJob(deps: NotificationJobDeps): Job & { runOnc
     now: Date,
     zone: string,
   ): Promise<number> {
-    const tree = (await sql<{ name: string }>`select name from family_tree limit 1`.execute(trx)).rows[0]?.name;
+    const familyTree = await treeName(trx);
     const people: BirthdayPerson[] = [];
-    for (const { person } of made) {
-      people.push({
-        name: displayName(nameParts(person), {
-          nameForm: recipient.name_form,
-          showPrefix: recipient.show_prefix,
-          showSuffix: recipient.show_suffix,
-        }),
-        given: person.given_name,
-        relationship: await relationshipWord(trx, recipient, person.id),
-        age: Number(occurrence.slice(0, 4)) - Number(person.birth_date!.slice(0, 4)),
-        date: weekdayDate(occurrence, recipient.date_format),
-        link: `${publicUrl}/people/${person.id}`,
-      });
-    }
+    for (const { person } of made) people.push(await birthdayPerson(trx, recipient, person, occurrence, publicUrl));
     // A reminder still waiting at the end of today would say the wrong day: the outbox cancels it instead.
-    const [y, m, d] = addDaysIso(localDay(now, zone), 1).split('-').map(Number) as [number, number, number];
-    const common = { to: recipient.email, toUserId: recipient.id, expiresAt: zonedInstant(y, m, d, 0, 0, zone) };
-    const familyTree = tree ?? 'family';
+    const common = {
+      to: recipient.email,
+      toUserId: recipient.id,
+      expiresAt: instantOn(addDaysIso(localDay(now, zone), 1), 0, zone),
+    };
     let queued = 0;
     if (lead === '1w') {
       await enqueueTemplate(trx, mail, publicUrl, {
@@ -301,6 +339,136 @@ export function createNotificationJob(deps: NotificationJobDeps): Job & { runOnc
     });
   }
 
+  /**
+   * One account's digest for the week starting on `sunday`: what is new is what was added in [since, until). Returns the rows
+   * made (0 or 1) and the emails queued (0 or 1).
+   */
+  async function digestFor(
+    recipient: Recipient,
+    mail: MailService,
+    sunday: string,
+    days: string[],
+    since: Date,
+    until: Date,
+    now: Date,
+    zone: string,
+  ): Promise<{ created: number; emails: number }> {
+    return actingAs(deps.owner(), recipient.id, async (trx) => {
+      const settings = effectiveNotifications(await readNotificationChoices(trx), await readNotificationDefaults(trx));
+      if (!settings.digest || !isMailAddress(recipient.email)) return { created: 0, emails: 0 };
+      const won = await sql<{ id: string }>`
+        insert into notifications (user_id, kind, subject_person_id, occurrence_date, lead, in_app)
+        values (${recipient.id}, 'digest', null, ${sunday}, 'week', false)
+        on conflict (user_id, kind, subject_person_id, occurrence_date, lead) do nothing
+        returning id`.execute(trx);
+      const id = won.rows[0]?.id;
+      if (!id) return { created: 0, emails: 0 };
+
+      const birthdays: BirthdayPerson[] = [];
+      for (const day of days) {
+        for (const person of await candidates(trx, recipient, 'birth_date', day)) {
+          // Certainly an adult on the Sunday the digest is made, as a reminder made that day would have to be.
+          if (person.id === recipient.person_id || !birthdayMentionable(facts(person), day, sunday)) continue;
+          birthdays.push(await birthdayPerson(trx, recipient, person, day, publicUrl));
+        }
+      }
+
+      const shown = await sql<PersonRow & { media: string[] }>`
+        select ${PERSON_FIELDS}, array_agg(distinct m.id) as media
+          from media_files m
+          join media_people mp on mp.media_id = m.id
+          join people p on p.id = mp.person_id
+         where m.created_at >= ${since} and m.created_at < ${until}
+           and not p.is_placeholder
+           and kinship_auth.notification_can_see_person(${recipient.id}::uuid, p.id)
+         group by p.id
+         order by count(distinct m.id) desc, p.surname, p.given_name, p.id`.execute(trx);
+      const kept = shown.rows.filter(
+        (person) => person.id !== recipient.person_id && digestMentionable(facts(person), sunday),
+      );
+      const photos: DigestPhotoPerson[] = kept.map((person) => ({
+        name: nameOf(recipient, person),
+        photos: person.media.length,
+      }));
+      // A photo of two of them counts once; a photo of no one the account may be told about is not counted.
+      const photoTotal = new Set(kept.flatMap((person) => person.media)).size;
+
+      const added = await sql<PersonRow & { created_at: Date }>`
+        select ${PERSON_FIELDS}, p.created_at
+          from people p
+         where p.created_at >= ${since} and p.created_at < ${until}
+           and not p.is_placeholder
+           and kinship_auth.notification_can_see_person(${recipient.id}::uuid, p.id)
+         order by p.created_at, p.id`.execute(trx);
+      const people: DigestNewPerson[] = [];
+      for (const person of added.rows) {
+        if (person.id === recipient.person_id || !digestMentionable(facts(person), sunday)) continue;
+        people.push({
+          name: nameOf(recipient, person),
+          relationship: await relationshipWord(trx, recipient, person.id),
+          added: weekdayDate(localDay(person.created_at, zone), recipient.date_format),
+        });
+      }
+
+      // Nothing to tell: the week is recorded (so a restart does not look again) and nothing is sent.
+      if (birthdays.length === 0 && photos.length === 0 && people.length === 0) return { created: 1, emails: 0 };
+      const format = (day: string) => formatPartialDate({ value: day }, recipient.date_format, t);
+      await enqueueTemplate(trx, mail, publicUrl, {
+        template: 'weekly_digest',
+        params: {
+          tree: await treeName(trx),
+          from: format(days[0]!),
+          to: format(days.at(-1)!),
+          birthdays,
+          photos,
+          photoTotal,
+          people,
+        },
+        to: recipient.email,
+        toUserId: recipient.id,
+        // Still waiting at the end of Monday, it would be late news: the outbox cancels it instead.
+        expiresAt: instantOn(addDaysIso(sunday, 2), 0, zone),
+      });
+      await sql`update notifications set emailed_at = ${now} where id = ${id}`.execute(trx);
+      return { created: 1, emails: 1 };
+    });
+  }
+
+  /** The weekly digest, when one is due: Sunday from 18:00 in the zone, once per process (the rows make it once ever). */
+  async function digest(
+    recipients: Recipient[],
+    now: Date,
+    zone: string,
+    today: string,
+  ): Promise<NotificationRun['digest'] & { failure: unknown }> {
+    const none = { week: null, created: 0, emails: 0, failure: null };
+    const week = digestWeek(today);
+    if (!week || localParts(now, zone).hour < DIGEST_SEND_HOUR || digestDone === `${today} ${zone}`) return none;
+    // Email only: with email not set up there is nothing to make.
+    const mail = deps.mail?.isConfigured() ? deps.mail : null;
+    if (!mail) {
+      digestDone = `${today} ${zone}`;
+      return { ...none, week: today };
+    }
+    const until = instantOn(today, DIGEST_SEND_HOUR, zone);
+    const since = instantOn(addDaysIso(today, -7), DIGEST_SEND_HOUR, zone);
+    let created = 0;
+    let emails = 0;
+    let failure: unknown = null;
+    for (const recipient of recipients) {
+      try {
+        const made = await digestFor(recipient, mail, today, week.days, since, until, now, zone);
+        created += made.created;
+        emails += made.emails;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (!failure) digestDone = `${today} ${zone}`;
+    if (created > 0) deps.log('info', 'weekly digest made', { week: today, created, emails });
+    return { week: today, created, emails, failure };
+  }
+
   /** Takes out of the bell every reminder that no longer holds for the person as they are recorded now. */
   async function correct(): Promise<number> {
     const accounts = await sql<{ user_id: string }>`
@@ -335,31 +503,34 @@ export function createNotificationJob(deps: NotificationJobDeps): Job & { runOnc
     const hidden = await correct();
     const zone = (await readStoredTimeZone(owner)) ?? deps.installTimeZone;
     const today = localDay(now, zone);
-    if (localParts(now, zone).hour < NOTIFICATION_SEND_HOUR || done === `${today} ${zone}`) {
-      return { day: null, created: 0, emails: 0, hidden };
-    }
-    const recipients = await sql<Recipient>`
-      select id, email, person_id, date_format, name_form, show_prefix, show_suffix, lineage_view
-        from users where disabled_at is null and role is not null order by id`.execute(owner);
+    const dailyDue = localParts(now, zone).hour >= NOTIFICATION_SEND_HOUR && done !== `${today} ${zone}`;
+    const recipients = (
+      await sql<Recipient>`
+        select id, email, person_id, date_format, name_form, show_prefix, show_suffix, lineage_view
+          from users where disabled_at is null and role is not null order by id`.execute(owner)
+    ).rows;
     let created = 0;
     let emails = 0;
     let failure: unknown = null;
-    for (const recipient of recipients.rows) {
-      try {
-        const made = await forAccount(recipient, today, now, zone);
-        created += made.created;
-        emails += made.emails;
-      } catch (error) {
-        // One account's failure does not cost the others theirs; the next tick tries the day again.
-        failure = error;
+    if (dailyDue) {
+      for (const recipient of recipients) {
+        try {
+          const made = await forAccount(recipient, today, now, zone);
+          created += made.created;
+          emails += made.emails;
+        } catch (error) {
+          // One account's failure does not cost the others theirs; the next tick tries the day again.
+          failure = error;
+        }
       }
+      await sql`select kinship_auth.prune_notifications(${now})`.execute(owner);
+      if (!failure) done = `${today} ${zone}`;
+      if (created > 0) deps.log('info', 'reminders made', { day: today, created, emails });
     }
-    if (emails > 0) deps.mail?.kick();
-    await sql`select kinship_auth.prune_notifications(${now})`.execute(owner);
-    if (failure) throw failure;
-    done = `${today} ${zone}`;
-    if (created > 0) deps.log('info', 'reminders made', { day: today, created, emails });
-    return { day: today, created, emails, hidden };
+    const { failure: digestFailure, ...weekly } = await digest(recipients, now, zone, today);
+    if (emails + weekly.emails > 0) deps.mail?.kick();
+    if (failure ?? digestFailure) throw failure ?? digestFailure;
+    return { day: dailyDue ? today : null, created, emails, hidden, digest: weekly };
   }
 
   return {

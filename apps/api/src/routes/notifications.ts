@@ -265,6 +265,7 @@ export function registerNotificationRoutes(app: FastifyInstance, limit: RouteLim
             birthdayInApp: { type: 'boolean' },
             birthdayEmail: { type: 'boolean' },
             remembranceInApp: { type: 'boolean' },
+            digest: { type: 'boolean' },
             timeZone: { type: ['string', 'null'], maxLength: 64 },
           },
         },

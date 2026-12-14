@@ -32,7 +32,7 @@ export interface NotificationItem {
   at: string;
   kind: NotificationKind;
   lead: NotificationLead;
-  /** The birthday, the day of passing or the Monday of the digest's week, as YYYY-MM-DD. */
+  /** The birthday, the day of passing or the Sunday the digest's week starts (the day it is sent), as YYYY-MM-DD. */
   occurrenceDate: string;
   read: boolean;
   person: NotificationPerson | null;
@@ -120,6 +120,43 @@ export function remembranceMentionable(person: AnniversaryFacts, occurrence: str
   return person.deceased && fallsOn(person.death, occurrence);
 }
 
+// ---- The weekly digest (57c) -----------------------------------------------------------------------------------------------
+//
+// Fixed (JC, step 57c): sent on Sunday from 18:00 in the notification time zone. Its birthdays are those of that Sunday to the
+// Saturday after; what is new is what was added from the previous Sunday 18:00 to this Sunday 18:00. Neither the day, the hour
+// nor the week is a setting.
+
+/** The hour (in the notification time zone) from which a Sunday's digest is sent. */
+export const DIGEST_SEND_HOUR = 18;
+/** Sunday, as Date.getUTCDay() counts. */
+export const DIGEST_WEEKDAY = 0;
+/** Days in the digest's week of birthdays: Sunday to Saturday. */
+export const DIGEST_DAYS = 7;
+/** At most this many cards in one section of a digest; the rest are counted ("and 3 more"). */
+export const DIGEST_SECTION_MAX = 20;
+
+/** The weekday of a YYYY-MM-DD day, 0 for Sunday. */
+export function weekdayOf(day: string): number {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+/** The digest week that starts on `today`, or null when `today` is not a Sunday: the Sunday, the Saturday and every day. */
+export function digestWeek(today: string): { first: string; last: string; days: string[] } | null {
+  if (!FULL_DATE.test(today) || weekdayOf(today) !== DIGEST_WEEKDAY) return null;
+  const days = Array.from({ length: DIGEST_DAYS }, (_, index) => addDaysIso(today, index));
+  return { first: today, last: days[DIGEST_DAYS - 1]!, days };
+}
+
+/**
+ * Whether a digest made on `today` may name this person under "New photos" or "New on the tree": the dead always, the living
+ * only when certainly an adult on that day (no birth year means possibly a child, so left out).
+ */
+export function digestMentionable(person: AnniversaryFacts, today: string): boolean {
+  if (person.deceased || person.death) return true;
+  return certainlyAdult(person.birth, { value: today, precision: 'exactly' });
+}
+
 // ---- Settings (57b) --------------------------------------------------------------------------------------------------------
 
 /** The six settings with a value: the install's defaults, or what is in force for an account. */
@@ -130,7 +167,7 @@ export interface NotificationDefaults {
   remembranceInApp: boolean;
   /** Stored, but nothing sends a remembrance email yet, and no screen offers it. */
   remembranceEmail: boolean;
-  /** The weekly digest (57c). */
+  /** The weekly digest by email (57c): Sunday from 18:00, never in the bell. Needs email set up. */
   digest: boolean;
 }
 
@@ -172,6 +209,7 @@ export interface NotificationDefaultsPatch {
   birthdayInApp?: boolean;
   birthdayEmail?: boolean;
   remembranceInApp?: boolean;
+  digest?: boolean;
   /** An IANA zone, or null to follow the api's TZ (else UTC). */
   timeZone?: string | null;
 }
@@ -193,6 +231,7 @@ export const NOTIFICATION_DEFAULT_KEYS = {
   birthdayInApp: 'notifications.birthday_in_app',
   birthdayEmail: 'notifications.birthday_email',
   remembranceInApp: 'notifications.remembrance_in_app',
+  digest: 'notifications.digest',
 } as const;
 
 /** The hour (in the notification time zone) from which a day's reminders are sent. */

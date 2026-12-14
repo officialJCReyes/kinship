@@ -42,6 +42,8 @@ export type MailNode =
   /** The one teal button. The address must start with PUBLIC_URL (render.ts checks it). */
   | { kind: 'button'; label: string; url: string }
   | { kind: 'small'; text: string }
+  /** A small teal heading in capitals over a rule, starting a section (the digest's "Birthdays this week"). */
+  | { kind: 'section'; text: string }
   | { kind: 'list'; title: string; items: string[] };
 
 export interface MailDocument {
@@ -95,6 +97,8 @@ function nodeHtml(node: MailNode): string {
         `<a href="${escapeHtml(node.url)}" style="display:inline-block;padding:13px 26px;font-family:${SANS};font-size:15px;line-height:20px;font-weight:600;color:${COLORS.buttonText};text-decoration:none;border-radius:8px;">${escapeHtml(node.label)}</a>` +
         `</td></tr></table>`
       );
+    case 'section':
+      return `<p style="margin:22px 0 12px 0;padding:0 0 6px 0;border-bottom:1px solid ${COLORS.border};font-family:${SANS};font-size:12px;line-height:16px;font-weight:700;letter-spacing:1px;color:${COLORS.header};">${escapeHtml(node.text.toUpperCase())}</p>`;
     case 'small':
       return `<p style="margin:0 0 20px 0;font-family:${SANS};font-size:13px;line-height:20px;color:${COLORS.muted};word-break:break-word;">${lines(node.text)}</p>`;
     case 'list':
@@ -162,6 +166,8 @@ function nodeText(node: MailNode): string[] {
       return [`"${node.text}"`, `  - ${node.by}`, ''];
     case 'button':
       return [`${node.label}: ${node.url}`, ''];
+    case 'section':
+      return [node.text.toUpperCase(), '-'.repeat([...node.text].length), ''];
     case 'small':
       return [node.text, ''];
     case 'list':

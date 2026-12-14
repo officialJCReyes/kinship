@@ -379,6 +379,8 @@ describe('placeholders and the checks on a draft', () => {
         for (const name of field.placeholders) {
           // A birthday email says a name, the age being turned and the day this year (design section 2), never the birth date.
           const birthday = def.id.startsWith('birthday_') ? ['given', 'who', 'age', 'date', 'birthdays', 'names'] : [];
+          // The digest says the days its week of birthdays covers and how many things are in it, never a birth date.
+          const digest = def.id === 'weekly_digest' ? ['from', 'to', 'summary'] : [];
           expect([
             'inviter',
             'tree',
@@ -390,6 +392,7 @@ describe('placeholders and the checks on a draft', () => {
             'url',
             'provider',
             ...birthday,
+            ...digest,
           ]).toContain(name);
         }
         // Every default passes its own checks.
