@@ -331,19 +331,19 @@ expect 201 "$upload_code" "the upload after the upgrade ($upload_body)"
 photo_id="$(echo "$upload_body" | json "['photo']['id']")"
 expect "$(( (SEED_PHOTOS + 1) * 2 ))" "$(compose exec -T api sh -c 'find /var/lib/kinship/files/objects -type f | wc -l' | tr -d ' \r')" "files on disk after one more upload (full size and avatar of each photo)"
 # The files folder belongs to the api's user, so look inside the container.
-if compose exec -T api sh -c 'grep -rlE "IHDR|PNG" /var/lib/kinship/files/objects' | grep -q .; then fail "a stored photo file is not encrypted"; fi
-curl -s -b "$jar" -o "$work/avatar.png" -w '%{http_code} %{content_type}\n' "${base}/api/media/${photo_id}/avatar" | grep -q '^200 image/png$' || fail "the avatar was not served as a PNG"
+if compose exec -T api sh -c 'grep -rlE "IHDR|PNG" /var/lib/kinship/files/objects' | grep . >/dev/null; then fail "a stored photo file is not encrypted"; fi
+curl -s -b "$jar" -o "$work/avatar.png" -w '%{http_code} %{content_type}\n' "${base}/api/media/${photo_id}/avatar" | grep '^200 image/png$' >/dev/null || fail "the avatar was not served as a PNG"
 [ "$(head -c 8 "$work/avatar.png" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a" ] || fail "the served avatar is not a PNG"
 avatar_sum="$(openssl dgst -sha256 "$work/avatar.png" | awk '{print $NF}')"
 expect "$((SEED_PHOTOS + 1))" "$(echo "$(curl -s -b "$jar" "${base}/api/admin/files")" | json "['photos']")" "photos Admin counts"
 # A backup now carries the photo, and its test reads it back with the key.
-with_files="$(compose exec -T api kinship backup 2>&1 | sed -n 's/^Backup written: \([^ ]*\) .*/\1/p' | head -1)"
+with_files="$(compose exec -T api kinship backup 2>&1 | sed -n 's/^Backup written: \([^ ]*\) .*/\1/p' | sed -n 1p)"
 echo "backup with photos: ${with_files}"
 totp_state_save "${with_files}"
 [ -f "$work/data/backups/${with_files}" ] || fail "the backup with photos is not in the backups folder (${with_files})"
 verify_out="$(compose exec -T api kinship backup-verify "${with_files}" --full 2>&1)" || fail "kinship backup-verify --full failed for ${with_files}: ${verify_out}"
 echo "$verify_out" | tail -4
-echo "$verify_out" | grep -qi 'key OK' || fail "the backup test did not report 'key OK' for the photos: ${verify_out}"
+grep -qi 'key OK' <<<"$verify_out" || fail "the backup test did not report 'key OK' for the photos: ${verify_out}"
 save_logs
 
 # A release that already keeps an upgrade log (0.2.0-rc.1 on) wrote its own row for its fresh install, with from_schema NULL; the
@@ -364,7 +364,7 @@ if [ "$previous_schema" != "$top_schema" ]; then
   safety="pre-upgrade-$(printf '%04d' "$previous_schema")-to-$(printf '%04d' "$top_schema").tar.enc"
   expect "$safety" "$(sql "select safety_copy from upgrade_log where event = 'migrate' and from_schema is not null")" "the safety copy named in the log"
   [ -f "$work/data/backups/$safety" ] || fail "$safety is not in the backups folder"
-  compose exec -T api kinship backup-list | grep -q "^${safety} " || fail "kinship backup-list does not show $safety"
+  compose exec -T api kinship backup-list | grep "^${safety} " >/dev/null || fail "kinship backup-list does not show $safety"
   compose exec -T api kinship backup-verify "$safety" --full || fail "kinship backup-verify --full failed for $safety"
 else
   step "The build has no database change over ${previous_tag}: no upgrade_log row is expected"
@@ -376,7 +376,9 @@ step "What's new, for an admin who last saw the previous release"
 # The route answers for the signed-in admin. The expected answer is computed from this checkout's own CHANGELOG.md with the
 # same functions the api uses, so it is right whatever the version is; on a release (tag) it also has to name the release.
 whats_new="$(curl -s -b "$jar" "${base}/api/updates/whats-new")"
-echo "$whats_new" | head -c 600; echo
+# Show the start of the answer. Cut with parameter expansion, not `echo | head -c`: head stops reading after 600 bytes, and under
+# pipefail the echo's "Broken pipe" then fails the whole run.
+printf '%s\n' "${whats_new:0:600}"
 latest="$(curl -s -b "$jar" "${base}/api/updates/whats-new?latest=1")"
 expect "$current_version" "$(echo "$latest" | json "['to']")" "What's new (latest) names the running version"
 # The popup is for what changed since the version the admin last saw. An account of a release that does not track versions

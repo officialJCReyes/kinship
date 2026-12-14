@@ -87,7 +87,7 @@ container="$(compose ps -q db)"
 host_pid="$(docker inspect -f '{{.State.Pid}}' "$container")"
 # With init: true, PID 1 is docker-init and the postmaster is its child.
 if [ "$form" = "old-init" ]; then
-  host_pid="$(pgrep -P "$host_pid" | head -1)"
+  host_pid="$(pgrep -P "$host_pid" | sed -n 1p)"
 fi
 
 count() { compose logs --no-color db 2>&1 | grep -c "$1" || true; }
