@@ -16,15 +16,20 @@ import { passwordReset } from './password-reset.js';
 import type { PasswordResetParams } from './password-reset.js';
 import { testEmail } from './test.js';
 import type { TestParams } from './test.js';
+import { weeklyDigest } from './weekly-digest.js';
+import type { DigestNewPerson, DigestPhotoPerson, WeeklyDigestParams } from './weekly-digest.js';
 
 export type {
   BirthdayParams,
   BirthdayPerson,
   BirthdayWeekParams,
+  DigestNewPerson,
+  DigestPhotoPerson,
   InvitationParams,
   PasswordChangedParams,
   PasswordResetParams,
   TestParams,
+  WeeklyDigestParams,
 };
 
 /** What each template needs from its caller. */
@@ -35,6 +40,7 @@ export interface TemplateParams {
   birthday_today: BirthdayParams;
   birthday_tomorrow: BirthdayParams;
   birthday_week: BirthdayWeekParams;
+  weekly_digest: WeeklyDigestParams;
   test: TestParams;
 }
 
@@ -45,6 +51,7 @@ export const TEMPLATES: { readonly [K in MailTemplateId]: TemplateDef<TemplatePa
   birthday_today: birthdayToday,
   birthday_tomorrow: birthdayTomorrow,
   birthday_week: birthdayWeek,
+  weekly_digest: weeklyDigest,
   test: testEmail,
 };
 

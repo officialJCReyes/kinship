@@ -37,7 +37,8 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** "Your father, Daniel Hale," or just "Daniel Hale". */
 const who = (p: BirthdayPerson) => (p.relationship ? `Your ${p.relationship}, ${p.name},` : p.name);
 
-function card(p: BirthdayPerson): MailNode {
+/** "Turns 68 · Father · Friday, Nov 20, 2026" (the digest uses it too). */
+export function birthdayCard(p: BirthdayPerson): MailNode {
   const facts = [`Turns ${p.age}`, ...(p.relationship ? [capital(p.relationship)] : []), p.date];
   return { kind: 'card', initials: initialsOf(p.name), title: p.name, detail: facts.join(' · ') };
 }
@@ -81,7 +82,7 @@ function single(
     build({ params, publicUrl, text, paragraphs }) {
       const nodes: MailNode[] = [{ kind: 'heading', text: text('heading') }];
       for (const paragraph of paragraphs('body')) nodes.push({ kind: 'paragraph', text: paragraph });
-      nodes.push(card(params.person));
+      nodes.push(birthdayCard(params.person));
       nodes.push({ kind: 'button', label: `Open ${params.person.given}’s profile`, url: params.person.link });
       return { nodes, ...footer(params.tree, publicUrl, when) };
     },
@@ -145,7 +146,7 @@ export const birthdayWeek: TemplateDef<BirthdayWeekParams> = {
   build({ params, publicUrl, text, paragraphs }) {
     const nodes: MailNode[] = [{ kind: 'heading', text: text('heading') }];
     for (const paragraph of paragraphs('body')) nodes.push({ kind: 'paragraph', text: paragraph });
-    for (const person of params.people) nodes.push(card(person));
+    for (const person of params.people) nodes.push(birthdayCard(person));
     const only = params.people.length === 1 ? params.people[0] : undefined;
     nodes.push(
       only

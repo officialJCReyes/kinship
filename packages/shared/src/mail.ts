@@ -96,12 +96,13 @@ export const MAIL_TEMPLATE_IDS = [
   'birthday_today',
   'birthday_tomorrow',
   'birthday_week',
+  'weekly_digest',
   'test',
 ] as const;
 export type MailTemplateId = (typeof MAIL_TEMPLATE_IDS)[number];
 
 /** Later templates: listed as "Next", with no content, and they cannot be opened. */
-export const MAIL_RESERVED_TEMPLATE_IDS = ['weekly_digest', 'medical_edit'] as const;
+export const MAIL_RESERVED_TEMPLATE_IDS = ['medical_edit'] as const;
 export type MailReservedTemplateId = (typeof MAIL_RESERVED_TEMPLATE_IDS)[number];
 
 /** subject and preview: one line. heading: one line, never empty. text: paragraphs (a blank line starts one). list: one item per paragraph. */

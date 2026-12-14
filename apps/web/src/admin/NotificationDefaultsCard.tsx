@@ -2,7 +2,7 @@
 //
 // Admin -> Storage & email -> Notification defaults (step 57b, ADR 0045): what an account gets until it chooses for itself, and
 // the notification time zone. SuperAdmin only (the page and the API both check). Nothing here is a secret. With email not set
-// up the email default is not shown and not sent.
+// up the email defaults (birthdays by email, the weekly digest) are not shown and not sent.
 import { BIRTHDAY_LEADS } from '@kinship/shared';
 import type {
   BirthdayLead,
@@ -90,6 +90,9 @@ function Form({ saved }: { saved: NotificationDefaultsResponse }) {
         checked={values.remembranceInApp}
         onChange={(remembranceInApp) => change({ remembranceInApp })}
       />
+      {saved.mail ? (
+        <Box label={t('notifyDefaults.digest')} checked={values.digest} onChange={(digest) => change({ digest })} />
+      ) : null}
       <SelectField
         label={t('notifyDefaults.timeZone')}
         help={t('notifyDefaults.timeZoneHelp')}

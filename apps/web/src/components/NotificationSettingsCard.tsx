@@ -2,7 +2,8 @@
 //
 // My settings -> Notifications (step 57b, ADR 0045). Each choice is a list whose first entry says that it follows the install
 // default, and what that default is now. A change saves at once, like the rest of the page. With email not set up the email
-// choice is not shown (whatever is stored is sent back unchanged) and the bell works as always.
+// choices (birthdays by email, the weekly digest) are not shown (whatever is stored is sent back unchanged) and the bell works
+// as always.
 import { BIRTHDAY_LEADS } from '@kinship/shared';
 import type { BirthdayLead, MessageKey, NotificationChoices, NotificationSettingsResponse } from '@kinship/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -112,6 +113,15 @@ export function NotificationSettingsCard() {
             fallback={data.defaults.remembranceInApp}
             onChange={(remembranceInApp) => change({ remembranceInApp })}
           />
+          {data.mail ? (
+            <Switch
+              label={t('notifySettings.digest')}
+              help={t('notifySettings.digestHelp')}
+              value={data.choices.digest}
+              fallback={data.defaults.digest}
+              onChange={(digest) => change({ digest })}
+            />
+          ) : null}
           <div className="muted field-help">
             {t('notifySettings.timing')} {data.mail ? t('notifySettings.securityNote') : null}
           </div>

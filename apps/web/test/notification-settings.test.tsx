@@ -2,7 +2,8 @@
 //
 // The two notification screens (step 57b, ADR 0045): My settings -> Notifications, where every choice can follow the install
 // default (which is written out) and saves at once, and Admin -> Storage & email -> Notification defaults. With email not set
-// up neither shows an email choice, and what is stored is sent back unchanged. Fictional Hale family only.
+// up neither shows an email choice (birthdays by email, the weekly digest), and what is stored is sent back unchanged.
+// Fictional Hale family only.
 import type { NotificationDefaultsResponse, NotificationSettingsResponse } from '@kinship/shared';
 import { NOTIFICATION_ADMIN_ROUTES, NOTIFICATION_ROUTES } from '@kinship/shared';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -73,7 +74,21 @@ describe('My settings > Notifications', () => {
       '1 week before',
     ]);
     expect(within(await card()).getByText(/Security notices.*are always emailed/)).toBeTruthy();
-    expect(within(await card()).queryByRole('combobox', { name: /digest/i })).toBeNull();
+    expect(chosen(await select('Weekly digest by email'))).toBe('Follow the install default (Off)');
+    expect(
+      within(await card()).getByText(/A Sunday evening email with the birthdays from that Sunday to Saturday/),
+    ).toBeTruthy();
+  });
+
+  it('turns the weekly digest on, and back to the install default', async () => {
+    const fetchMock = mine({ defaults: { ...DEFAULTS, digest: true } });
+    expect(chosen(await select('Weekly digest by email'))).toBe('Follow the install default (On)');
+    fireEvent.change(await select('Weekly digest by email'), { target: { value: 'off' } });
+    await waitFor(() => expect(bodies(fetchMock, '/api/notifications/settings')).toHaveLength(1));
+    expect(bodies(fetchMock, '/api/notifications/settings')[0]).toEqual({ ...NONE, digest: false });
+    fireEvent.change(await select('Weekly digest by email'), { target: { value: '' } });
+    await waitFor(() => expect(bodies(fetchMock, '/api/notifications/settings')).toHaveLength(2));
+    expect(bodies(fetchMock, '/api/notifications/settings')[1]).toEqual({ ...NONE });
   });
 
   it('saves a choice at once with all the others, keeps both of two quick changes, and can go back to the default', async () => {
@@ -95,14 +110,16 @@ describe('My settings > Notifications', () => {
   });
 
   it('with email not set up shows no email choice, and sends what is stored back unchanged', async () => {
-    const fetchMock = mine({ mail: false, choices: { ...NONE, birthdayEmail: true } });
+    const fetchMock = mine({ mail: false, choices: { ...NONE, birthdayEmail: true, digest: true } });
     fireEvent.change(await select('Birthdays in the bell'), { target: { value: 'off' } });
     expect(within(await card()).queryByRole('combobox', { name: 'Birthdays by email' })).toBeNull();
+    expect(within(await card()).queryByRole('combobox', { name: 'Weekly digest by email' })).toBeNull();
     expect(within(await card()).queryByText(/email/i)).toBeNull();
     await waitFor(() => expect(bodies(fetchMock, '/api/notifications/settings')).toHaveLength(1));
     expect(bodies(fetchMock, '/api/notifications/settings')[0]).toMatchObject({
       birthdayEmail: true,
       birthdayInApp: false,
+      digest: true,
     });
   });
 
@@ -171,14 +188,17 @@ describe('Admin > Storage & email > Notification defaults', () => {
     expect(save.disabled).toBe(true);
     const box = (name: string) => within(region).getByRole<HTMLInputElement>('checkbox', { name });
     expect([box('Birthdays in the bell').checked, box('Birthdays by email').checked]).toEqual([true, false]);
+    expect(box('Weekly digest by email').checked).toBe(false);
     fireEvent.change(within(region).getByRole('combobox', { name: 'Birthday reminders' }), { target: { value: '1d' } });
     fireEvent.click(box('Birthdays by email'));
+    fireEvent.click(box('Weekly digest by email'));
     fireEvent.change(zone, { target: { value: 'UTC' } });
     fireEvent.click(save);
     expect(await within(region).findByText('Notification defaults saved.')).toBeTruthy();
     expect(bodies(fetchMock, '/api/admin/notification-defaults')).toEqual([
-      { birthdayLead: '1d', birthdayEmail: true, timeZone: 'UTC' },
+      { birthdayLead: '1d', birthdayEmail: true, digest: true, timeZone: 'UTC' },
     ]);
+    expect(box('Weekly digest by email').checked).toBe(true);
     expect(chosen(zone)).toBe('UTC');
     fireEvent.change(zone, { target: { value: '' } });
     fireEvent.click(save);
@@ -191,6 +211,7 @@ describe('Admin > Storage & email > Notification defaults', () => {
     const region = await defaultsCard();
     await within(region).findByRole('checkbox', { name: 'Birthdays in the bell' });
     expect(within(region).queryByRole('checkbox', { name: 'Birthdays by email' })).toBeNull();
+    expect(within(region).queryByRole('checkbox', { name: 'Weekly digest by email' })).toBeNull();
   });
 
   it('is not asked for by anyone but a SuperAdmin', async () => {

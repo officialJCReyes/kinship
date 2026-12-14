@@ -38,6 +38,8 @@ export interface TemplateDef<P> {
   id: MailTemplateId;
   editable: boolean;
   fields: readonly FieldSpec[];
+  /** Which subject field this message uses, when a template has more than one (the digest's quiet week). Default 'subject'. */
+  subjectKey?(params: P): string;
   /** The values the placeholders are filled with. */
   values(params: P, publicUrl: string): Record<string, string>;
   /** The nodes and the footer, in order. */
@@ -113,7 +115,7 @@ export function render<P>(
     throw new Error('email footer: the link is not on PUBLIC_URL');
   }
   const doc: MailDocument = {
-    subject: headerSafe(text('subject')),
+    subject: headerSafe(text(def.subjectKey?.(params) ?? 'subject')),
     preview: specs.has('preview') ? headerSafe(text('preview')) : '',
     nodes: built.nodes,
     footer: built.footer,

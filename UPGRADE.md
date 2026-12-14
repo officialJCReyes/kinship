@@ -32,9 +32,10 @@ The new one (or copy the new `compose.yml` from the release, if you have not cha
 
 ### The bell: migration 0033 (nothing to do)
 
-0.4.0 adds a bell in the header (step 57). Migration 0033 only adds: one table (`notifications`: who is told about what, ids and dates only), six empty columns on `users` (each person's own notification choices; empty means "follow the install default") and database functions. Nothing existing changes and nothing needs setting up. The weekly digest comes in a later step of 0.4.0 and is **off unless a SuperAdmin or the person turns it on**.
+0.4.0 adds a bell in the header (step 57). Migration 0033 only adds: one table (`notifications`: who is told about what, ids and dates only), six empty columns on `users` (each person's own notification choices; empty means "follow the install default") and database functions. Nothing existing changes and nothing needs setting up.
 
 - **Birthday reminders start by themselves, in the bell only.** From 08:00 each day, everyone gets a reminder under the bell for relatives whose birthday it is (adults only, with a full birth date). **No email is sent** unless a SuperAdmin (Admin → Storage & email → Notification defaults) or the person (My settings → Notifications) turns it on; remembrance days are off until chosen.
+- **The weekly digest is off unless a SuperAdmin or the person turns it on.** It is an email (never in the bell, and only when email is set up) sent on Sunday from 18:00 in the notification time zone, with the birthdays from that Sunday to Saturday and the photos and people added in the past week. Children and anyone whose age is not known are left out. The day and the hour are fixed. Turning it on by default sends to every account's sign-in address, as for birthday email.
 - **Set your time zone** if it is not UTC: add `TZ=America/New_York` (yours) to `.env`, or choose it under Notification defaults.
 - **Turning birthday email on by default sends to every account's sign-in address**; check the addresses under Admin → Users first, since the emails name relatives.
 - **The update notice also appears in the SuperAdmin's bell** (never by email). Dismissing it in the bell or in the banner is the same: it stays gone until a newer version is offered.
