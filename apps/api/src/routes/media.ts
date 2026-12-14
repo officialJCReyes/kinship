@@ -8,6 +8,7 @@ import type {
   MediaListItem,
   MediaPage,
   MediaPatch,
+  MediaTagRequest,
   PersonPhotos,
   PhotoUploadResponse,
 } from '@kinship/shared';
@@ -256,6 +257,44 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
         if (!(await unlinkMedia(trx, mediaId, id))) throw notFound('photo_not_found');
       });
       return reply.code(204).send();
+    },
+  );
+
+  // --- tag a person in any family photo (step 58a, ADR 0046) ------------------
+  // The rule is the person's (canEditPerson), not the photo's: anyone who may change a person may say they are in any photo of the
+  // family. Row-level security asks the same question (media_people INSERT, 0021). A placeholder is never tagged. Tagging twice is
+  // not an error: 200 with the photo, 201 when the tag is new.
+  app.post(
+    '/api/media/:id/people',
+    {
+      config: editLimit,
+      schema: {
+        params: uuidParams('id'),
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['personId'],
+          properties: { personId: { type: 'string', maxLength: 64 } },
+        },
+      },
+    },
+    async (request, reply): Promise<MediaInfo> => {
+      const { id } = request.params as { id: string };
+      const { personId } = request.body as MediaTagRequest;
+      if (!isUuid(id)) throw notFound('photo_not_found');
+      if (!isUuid(personId)) throw notFound('person_not_found');
+      const { info, added } = await withActor(request, async (trx, actor) => {
+        const row = await getMedia(trx, id);
+        if (!row) throw notFound('photo_not_found');
+        const person = await getPerson(trx, personId);
+        if (!person || person.is_placeholder) throw notFound('person_not_found');
+        if (!(await canEditPerson(trx, actor, person))) throw forbidden();
+        const before = await mediaPeople(trx, id);
+        if (!before.includes(personId)) await linkMedia(trx, id, personId);
+        return { info: await infoOf(trx, actor, row), added: !before.includes(personId) };
+      });
+      void reply.code(added ? 201 : 200);
+      return info;
     },
   );
 

@@ -198,6 +198,64 @@ describe('the viewer on the Media page', () => {
     ).toEqual(['/people/ben', '/people/walter']);
   });
 
+  it('"Tag a person…" offers only the people this account may change, then tags the one chosen (step 58a)', async () => {
+    const fetchMock = routes([ITEM('b', ['ben', 'walter'])], ADMIN, {
+      '/api/people?q=ca&limit=8&editable=true': {
+        status: 200,
+        body: { items: [rel('carla'), rel('ben')], nextCursor: null },
+      },
+      'POST /api/media/b/people': { status: 201, body: ITEM('b', ['ben', 'walter', 'carla']) },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Open photo of Ben Hale, Walter Hale' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Tag a person…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Tag a person in this photo' });
+    const submit = within(dialog).getByRole('button', { name: 'Tag' });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Person' }), { target: { value: 'ca' } });
+    const ada = await within(dialog).findByRole('option', { name: /Carla Nair/ });
+    // Ben is already in it, so he is not offered again.
+    expect(within(dialog).queryByRole('option', { name: /Ben Hale/ })).toBeNull();
+    fireEvent.click(ada);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tag' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const post = [...fetchMock.mock.calls].find(([input]) => String(input) === '/api/media/b/people');
+    expect(JSON.parse(String(post![1]!.body))).toEqual({ personId: 'carla' });
+    expect(await screen.findByText(/is tagged in this photo\./)).toBeTruthy();
+    expect(calls(fetchMock).some((c) => c.startsWith('PATCH '))).toBe(false);
+  });
+
+  it('"Use as profile photo of…" tags someone not in it yet, then sets it; Cancel goes back to the photo', async () => {
+    const fetchMock = routes([ITEM('a', ['ben'])], ADMIN, {
+      '/api/people?q=ca&limit=8&editable=true': { status: 200, body: { items: [rel('carla')], nextCursor: null } },
+      'POST /api/media/a/people': { status: 201, body: ITEM('a', ['ben', 'carla']) },
+      'PATCH /api/people/carla': { status: 200, body: { person: detailFor(ADMIN, 'carla').person, warnings: [] } },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Open photo of Ben Hale' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Use as profile photo of…' }),
+    );
+    let dialog = await screen.findByRole('dialog', { name: 'Use this photo as a profile photo' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('dialog', { name: 'Photo of Ben Hale' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Use as profile photo of…' }));
+    dialog = await screen.findByRole('dialog', { name: 'Use this photo as a profile photo' });
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Person' }), { target: { value: 'ca' } });
+    fireEvent.click(await within(dialog).findByRole('option', { name: /Carla Nair/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use as profile photo' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const all = calls(fetchMock);
+    expect(all.indexOf('POST /api/media/a/people')).toBeGreaterThan(-1);
+    expect(all.indexOf('POST /api/media/a/people')).toBeLessThan(all.indexOf('PATCH /api/people/carla'));
+  });
+
+  it('a User is offered no tagging', async () => {
+    routes([ITEM('a', ['ben'], { permissions: { edit: false, delete: false } })], READER);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open photo of Ben Hale' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Photo of Ben Hale' });
+    expect(within(dialog).queryByRole('button', { name: 'Tag a person…' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Use as profile photo of…' })).toBeNull();
+  });
+
   it('shows only what the permissions in the response allow', async () => {
     routes([ITEM('a', ['ben'], { permissions: { edit: false, delete: false } })], READER);
     fireEvent.click(await screen.findByRole('button', { name: 'Open photo of Ben Hale' }));

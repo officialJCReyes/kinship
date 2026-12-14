@@ -206,17 +206,19 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
             q: { type: 'string', maxLength: SEARCH_MAX_LENGTH },
             limit: { type: 'string', pattern: '^[0-9]{1,3}$' },
             cursor: { type: 'string', maxLength: 512 },
+            // Only the people this account may change (a person picker for tagging a photo, step 58a).
+            editable: { type: 'string', enum: ['true'] },
           },
         },
       },
     },
     async (request): Promise<PeoplePage> => {
-      const query = request.query as { q?: string; limit?: string; cursor?: string };
+      const query = request.query as { q?: string; limit?: string; cursor?: string; editable?: 'true' };
       const limit = Math.min(Math.max(Number(query.limit ?? PEOPLE_PAGE_DEFAULT), 1), PEOPLE_PAGE_MAX);
       const after = query.cursor ? decodeCursor(query.cursor) : undefined;
       return run(request, async (trx) => {
         const words = await normalizeSearchWords(trx, query.q ?? '');
-        const { rows, hasMore } = await listPeople(trx, { words, limit, after });
+        const { rows, hasMore } = await listPeople(trx, { words, limit, after, editable: query.editable === 'true' });
         const last = rows.at(-1);
         return { items: rows.map(toPerson), nextCursor: hasMore && last ? encodeCursor(last) : null };
       });

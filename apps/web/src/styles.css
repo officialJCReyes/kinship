@@ -3251,6 +3251,14 @@ a.email-list-item:hover {
   font-size: 11px;
 }
 
+/* The photo being tagged (step 58a): its small square variant, so the person picker stays in view on a phone. */
+.photo-tag-thumb {
+  display: block;
+  width: 96px;
+  height: 96px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
 .photo-full {
   display: block;
   max-width: 100%;

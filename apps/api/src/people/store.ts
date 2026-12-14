@@ -168,6 +168,8 @@ export interface PeopleQuery {
   words: string[];
   limit: number;
   after: { surname: string; secondSurname: string; givenName: string; id: string } | undefined;
+  /** Only the people the signed-in account may change: the same function the people UPDATE policy uses (0005). */
+  editable?: boolean;
 }
 
 /** `%`, `_` and `\` mean something to LIKE; a name search treats them as plain characters. */
@@ -178,6 +180,7 @@ export async function listPeople(trx: Trx, query: PeopleQuery): Promise<{ rows: 
   for (const word of query.words) {
     q = q.where(sql<boolean>`search_names like ${'%' + likeEscape(word) + '%'} escape '\\'`);
   }
+  if (query.editable) q = q.where(sql<boolean>`public.kinship_can_edit_person(id, created_by)`);
   if (query.after) {
     const { surname, secondSurname, givenName, id } = query.after;
     q = q.where(

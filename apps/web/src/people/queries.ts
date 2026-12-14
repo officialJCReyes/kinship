@@ -13,12 +13,12 @@ export const peopleKey = ['people'] as const;
  */
 export function usePeopleLookup(
   text: string,
-  { limit = 8, enabled = true }: { limit?: number; enabled?: boolean } = {},
+  { limit = 8, enabled = true, editable = false }: { limit?: number; enabled?: boolean; editable?: boolean } = {},
 ) {
   const query = useDebounced(text.trim(), 200);
   const results = useQuery({
-    queryKey: [...peopleKey, 'lookup', query, limit],
-    queryFn: ({ signal }) => api.listPeople({ q: query, limit }, signal),
+    queryKey: [...peopleKey, 'lookup', query, limit, editable ? 'editable' : 'all'],
+    queryFn: ({ signal }) => api.listPeople({ q: query, limit, ...(editable ? { editable: true } : {}) }, signal),
     enabled: enabled && query !== '',
   });
   return {

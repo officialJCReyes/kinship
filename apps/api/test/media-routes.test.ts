@@ -314,6 +314,94 @@ describe('a person’s photos and the profile photo', () => {
   });
 });
 
+describe('tagging a person in any family photo (step 58a)', () => {
+  const tag = (who: AccountKey, mediaId: string, personId: string) =>
+    as(who, 'POST', `/api/media/${mediaId}/people`, { personId });
+
+  it('anyone who may change the person tags them in a photo someone else uploaded; it can then be their profile photo', async () => {
+    const { photo } = await photoOf('superadmin', family.person.daniel);
+    const id = photo['id'] as string;
+    // Marcus is the Member's own person; the photo is not theirs and shows nobody they may change.
+    const added = await tag('member', id, family.person.marcus);
+    expect(added.status).toBe(201);
+    expect(added.body!['people']).toEqual(expect.arrayContaining([family.person.daniel, family.person.marcus]));
+    // Being in it now, the Member may change its date (ADR 0034), but still not delete it.
+    expect(added.body!['permissions']).toEqual({ edit: true, delete: false });
+    const set = await as('member', 'PATCH', `/api/people/${family.person.marcus}`, { photoMediaId: id });
+    expect(set.status).toBe(200);
+    const shows = (await as('user', 'GET', `/api/media?person=${family.person.marcus}`)).body!['items'] as Json[];
+    expect(shows.map((item) => item['id'])).toContain(id);
+  });
+
+  it('tagging twice is not an error (200, one link); removing the tag works as before', async () => {
+    const { photo } = await photoOf('superadmin', family.person.rosa);
+    const id = photo['id'] as string;
+    expect((await tag('familyadmin', id, family.person.walter)).status).toBe(201);
+    const again = await tag('familyadmin', id, family.person.walter);
+    expect(again.status).toBe(200);
+    expect((again.body!['people'] as string[]).filter((p) => p === family.person.walter)).toHaveLength(1);
+    expect((await as('familyadmin', 'DELETE', `/api/people/${family.person.walter}/photos/${id}`)).status).toBe(204);
+    const left = (await as('user', 'GET', `/api/people/${family.person.rosa}/photos`)).body!['items'] as Json[];
+    expect(left.find((item) => item['id'] === id)!['people']).toEqual([family.person.rosa]);
+  });
+
+  it('follows the person’s rule: a Member only for people they may change; a User, an unlinked Member and the signed-out never', async () => {
+    const { photo } = await photoOf('member', family.person.marcus);
+    const id = photo['id'] as string;
+    // The Member uploaded it, but Sofia is not theirs to change.
+    expect(await tag('member', id, family.person.sofia)).toEqual({ status: 403, body: { error: 'forbidden' } });
+    expect((await tag('unlinked', id, family.person.sofia)).status).toBe(403);
+    expect((await tag('user', id, family.person.sofia)).status).toBe(403);
+    const anonymous = await t.app.inject({
+      method: 'POST',
+      url: `/api/media/${id}/people`,
+      headers: { ...CSRF, 'content-type': 'application/json' },
+      payload: { personId: family.person.sofia },
+    });
+    expect(anonymous.statusCode).toBe(401);
+    const rows = await sql<{ n: string }>`
+      select count(*)::text as n from media_people where media_id = ${id}::uuid`.execute(t.owner);
+    expect(rows.rows[0]!.n).toBe('1');
+  });
+
+  it('row-level security refuses the same tag when the API is bypassed', async () => {
+    const { photo } = await photoOf('superadmin', family.person.gabriel);
+    const asMember = sql`select set_config('kinship.user_id', ${family.account.member.id}, true)`;
+    await expect(
+      t.db.transaction().execute(async (trx) => {
+        await asMember.execute(trx);
+        await sql`insert into media_people (media_id, person_id) values (${photo['id'] as string}::uuid, ${family.person.sofia}::uuid)`.execute(
+          trx,
+        );
+      }),
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it('says 404 for a photo or person that is not there, a placeholder, or anything that is not an id; 400 for a bad body', async () => {
+    const { photo } = await photoOf('superadmin', family.person.elena);
+    const id = photo['id'] as string;
+    const nobody = '3e9f2a3c-0000-4000-8000-000000000000';
+    expect(await tag('superadmin', nobody, family.person.elena)).toEqual({
+      status: 404,
+      body: { error: 'photo_not_found' },
+    });
+    expect(await tag('superadmin', id, nobody)).toEqual({ status: 404, body: { error: 'person_not_found' } });
+    expect((await tag('superadmin', 'x', family.person.elena)).status).toBe(404);
+    expect((await tag('superadmin', id, 'x')).status).toBe(404);
+    const placeholder = (
+      await sql<{ id: string }>`
+        insert into people (given_name, surname, gender, is_placeholder) values ('', '', 'male', true) returning id`.execute(
+        t.owner,
+      )
+    ).rows[0]!.id;
+    expect(await tag('superadmin', id, placeholder)).toEqual({ status: 404, body: { error: 'person_not_found' } });
+    expect((await as('superadmin', 'POST', `/api/media/${id}/people`, {})).status).toBe(400);
+    expect(
+      (await as('superadmin', 'POST', `/api/media/${id}/people`, { personId: family.person.leo, x: 1 })).status,
+    ).toBe(400);
+  });
+});
+
 describe('the date taken', () => {
   it('is saved only when asked, as typed (a year, a month or a day), shown back, and cleared with null', async () => {
     const { photo } = await photoOf('member', family.person.marcus, { taken: '2019:07:04 10:11:12' });

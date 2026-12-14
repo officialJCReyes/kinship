@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The one way to set a person's profile photo from their avatar (step 41): the camera button in the avatar's corner opens a menu
-// with "Upload a new photo" (the same upload as the Photos card, then made the profile photo) and "Choose from their photos" (a
-// picker of the photos that already show this person). Used wherever a large avatar is shown for a person who can be edited: the
+// with "Upload a new photo" (the same upload as the Photos card, then made the profile photo) and "Choose a photo" (a picker of
+// the photos that already show this person, or of every family photo: picking one they are not in yet tags them first, step 58a). Used wherever a large avatar is shown for a person who can be edited: the
 // profile header and the tree's person panel. The Photos card keeps its own Upload, and the viewer keeps "Set as profile photo".
 // "Remove profile photo" (backlog 8) only unsets the profile photo: the picture stays in the person's photos and on Media.
 import type { MediaListItem, Person } from '@kinship/shared';
@@ -35,6 +35,17 @@ export function usePersonMedia(personId: string, enabled: boolean) {
   });
 }
 
+/** Every photo of the family, newest first: the same cache entry as the unfiltered Media page. Asked for only once `enabled`. */
+export function useFamilyMedia(enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: [...peopleKey, 'media', 'all'],
+    queryFn: ({ signal, pageParam }) => api.fetchMedia({ person: null, cursor: pageParam }, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
+    enabled,
+  });
+}
+
 /**
  * The camera button and its menu. Shown only when `canEdit` (the person's own permissions.edit from the API: admins, and a Member
  * for their own person and the people in their line; never a User) and never on a placeholder. After a change every people query is
@@ -45,19 +56,21 @@ export function ProfilePhotoControl({ person, canEdit }: { person: Person; canEd
   const [choosing, setChoosing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const photos = usePersonMedia(person.id, opened || choosing);
+  const family = useFamilyMedia(opened || choosing);
   const upload = usePhotoUpload(person, { asProfile: true });
   const label = t(person.photoMediaId ? 'photo.avatar.change' : 'photo.avatar.add');
   const picker = useFilePicker(label, upload.pick);
   if (!canEdit || person.isPlaceholder) return null;
 
-  const name = displayName(person);
-  const count = photos.data?.pages[0]?.items.length ?? 0;
-  const chooseReason = photos.isError
-    ? photoErrorMessage(photos.error)
-    : !photos.isSuccess
+  // Greyed out only when the family has no photo at all: any family photo can be chosen (step 58a).
+  const familyCount = family.data?.pages[0]?.items.length ?? 0;
+  const failed = photos.isError ? photos.error : family.isError ? family.error : null;
+  const chooseReason = failed
+    ? photoErrorMessage(failed)
+    : !photos.isSuccess || !family.isSuccess
       ? t('photo.menu.chooseLoading')
-      : count === 0
-        ? t('photo.menu.chooseNone', { name })
+      : familyCount === 0
+        ? t('photo.menu.chooseNone')
         : undefined;
 
   return (
@@ -86,35 +99,49 @@ export function ProfilePhotoControl({ person, canEdit }: { person: Person; canEd
       </span>
       <PhotoError message={upload.problem} />
       {upload.uploaded ? <TakenOnDialog uploaded={upload.uploaded} onClose={upload.clearUploaded} /> : null}
-      {choosing ? <ChoosePhotoDialog person={person} photos={photos} onClose={() => setChoosing(false)} /> : null}
+      {choosing ? (
+        <ChoosePhotoDialog person={person} photos={photos} family={family} onClose={() => setChoosing(false)} />
+      ) : null}
       {removing ? <RemoveProfilePhotoDialog person={person} onClose={() => setRemoving(false)} /> : null}
     </>
   );
 }
 
-/** A grid of the photos that show this person (their small variants); picking one makes it the profile photo. */
+/**
+ * A grid of photos (their small variants); picking one makes it the profile photo. Two views: the photos that show this person
+ * (first, when there are any) and every family photo. A family photo they are not in yet is tagged first (POST
+ * /api/media/:id/people), then set; both follow the person's rule, which the camera button already required.
+ */
 function ChoosePhotoDialog({
   person,
   photos,
+  family,
   onClose,
 }: {
   person: Person;
   photos: ReturnType<typeof usePersonMedia>;
+  family: ReturnType<typeof useFamilyMedia>;
   onClose: () => void;
 }) {
   const refresh = useRefreshPeople();
   const { notify } = useNotices();
   const name = displayName(person);
+  const own: MediaListItem[] = photos.data?.pages.flatMap((page) => page.items) ?? [];
+  const [view, setView] = useState<'own' | 'family'>(own.length > 0 ? 'own' : 'family');
+  const source = view === 'own' ? photos : family;
+  const items: MediaListItem[] = source.data?.pages.flatMap((page) => page.items) ?? [];
   const choose = useMutation({
-    mutationFn: (mediaId: string) => api.updatePerson(person.id, { photoMediaId: mediaId }),
+    mutationFn: async (item: MediaListItem) => {
+      if (!item.people.includes(person.id)) await api.tagPhoto(item.id, person.id);
+      await api.updatePerson(person.id, { photoMediaId: item.id });
+    },
   });
-  const items: MediaListItem[] = photos.data?.pages.flatMap((page) => page.items) ?? [];
-  const pick = (mediaId: string) => {
-    if (mediaId === person.photoMediaId) {
+  const pick = (item: MediaListItem) => {
+    if (item.id === person.photoMediaId) {
       onClose();
       return;
     }
-    choose.mutate(mediaId, {
+    choose.mutate(item, {
       onSuccess: async () => {
         await refresh();
         notify('success', t('photo.notice.profileSet'));
@@ -122,24 +149,47 @@ function ChoosePhotoDialog({
       },
     });
   };
+  const listLabel = t(view === 'own' ? 'photo.choose.own' : 'photo.choose.family', { name });
   return (
     <Dialog title={t('photo.choose.title', { name })} onClose={onClose}>
-      <p className="muted">{t('photo.choose.help', { name })}</p>
-      {photos.isPending ? <Loading /> : null}
-      <PhotoError message={photos.isError ? photoErrorMessage(photos.error) : null} />
+      <fieldset className="choice">
+        <legend>{t('photo.choose.view')}</legend>
+        {(['own', 'family'] as const).map((option) => (
+          <label key={option}>
+            <input
+              type="radio"
+              name={`choose-view-${person.id}`}
+              value={option}
+              checked={view === option}
+              onChange={() => setView(option)}
+            />{' '}
+            {t(option === 'own' ? 'photo.choose.own' : 'photo.choose.family', { name })}
+          </label>
+        ))}
+      </fieldset>
+      <p className="muted">{t(view === 'own' ? 'photo.choose.help' : 'photo.choose.familyHelp', { name })}</p>
+      {source.isPending ? <Loading /> : null}
+      <PhotoError message={source.isError ? photoErrorMessage(source.error) : null} />
+      {source.isSuccess && items.length === 0 ? (
+        <p className="muted">{t(view === 'own' ? 'photo.choose.ownEmpty' : 'photo.choose.familyEmpty', { name })}</p>
+      ) : null}
       {items.length > 0 ? (
-        <ul className="photo-grid choose-grid" aria-label={t('photo.choose.title', { name })}>
+        <ul className="photo-grid choose-grid" aria-label={listLabel}>
           {items.map((item, index) => {
             const current = item.id === person.photoMediaId;
+            const tagged = item.people.includes(person.id);
             return (
               <li key={item.id}>
                 <button
                   type="button"
                   className={`photo-tile${current ? ' is-profile' : ''}`}
-                  aria-label={t(current ? 'photo.choose.current' : 'photo.choose.tile', { n: index + 1 })}
+                  aria-label={t(
+                    current ? 'photo.choose.current' : tagged ? 'photo.choose.tile' : 'photo.choose.tileTag',
+                    { n: index + 1, name },
+                  )}
                   aria-current={current ? 'true' : undefined}
                   disabled={choose.isPending}
-                  onClick={() => pick(item.id)}
+                  onClick={() => pick(item)}
                 >
                   <img src={photoUrl(item.id, 'avatar')} alt="" loading="lazy" decoding="async" />
                   {current ? (
@@ -153,14 +203,14 @@ function ChoosePhotoDialog({
           })}
         </ul>
       ) : null}
-      {photos.hasNextPage ? (
+      {source.hasNextPage ? (
         <button
           className="button"
           type="button"
-          disabled={photos.isFetchingNextPage}
-          onClick={() => void photos.fetchNextPage()}
+          disabled={source.isFetchingNextPage}
+          onClick={() => void source.fetchNextPage()}
         >
-          {photos.isFetchingNextPage ? t('common.loading') : t('media.loadMore')}
+          {source.isFetchingNextPage ? t('common.loading') : t('media.loadMore')}
         </button>
       ) : null}
       <PhotoError message={choose.isError ? photoErrorMessage(choose.error) : null} />

@@ -221,17 +221,14 @@ test('the camera on the avatar: upload a new profile photo, then choose another 
   await page.goto(`/people/${person.id}`);
   await expect(page.getByRole('heading', { name: `Mira ${family}`, level: 1 })).toBeVisible();
 
-  // No photos yet: choosing is greyed out, with the reason.
+  // The menu has both ways. (Choosing is greyed out only while the whole family has no photo, which depends on the other
+  // journeys, so it is not checked here; the web tests cover it.)
   // (The hidden file input next to it has the same name, and Chromium calls it a button too: find the camera by its class.)
   const camera = page.locator('.profile-avatar .photo-button');
   await expect(camera).toHaveAccessibleName('Add profile photo');
   await camera.click();
   const menu = page.getByRole('menu', { name: 'Add profile photo' });
-  await expect(menu.getByRole('menuitem', { name: /Choose from their photos/ })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
-  await expect(menu).toContainText(`There are no photos of Mira ${family} yet.`);
+  await expect(menu.getByRole('menuitem', { name: /^Choose a photo/ })).toBeVisible();
 
   // Upload a new photo: the same upload as the Photos card, then the date step; it becomes the profile photo.
   const chooser = page.waitForEvent('filechooser');
@@ -249,14 +246,14 @@ test('the camera on the avatar: upload a new profile photo, then choose another 
   await expect(page.getByRole('list', { name: 'Photos' }).getByRole('listitem')).toHaveCount(2);
   await expect(page.locator('.profile-avatar img')).toHaveAttribute('src', first ?? '');
 
-  // On the tree: the person panel's camera, Choose from their photos, the newest one. Panel and card change without a reload.
+  // On the tree: the person panel's camera, Choose a photo (her own photos first), the newest one. Panel and card change without a reload.
   await page.goto(`/tree/${person.id}`);
   const panel = page.getByRole('complementary', { name: 'Selected person' });
   await expect(panel.locator('.photo-button')).toHaveAccessibleName('Change profile photo');
   await panel.locator('.photo-button').click();
   await page
     .getByRole('menu', { name: 'Change profile photo' })
-    .getByRole('menuitem', { name: 'Choose from their photos' })
+    .getByRole('menuitem', { name: 'Choose a photo' })
     .click();
   const picker = page.getByRole('dialog', { name: `Choose a profile photo for Mira ${family}` });
   await expect(picker.getByRole('button', { name: 'Photo 2, the profile photo now' })).toBeVisible();
@@ -287,4 +284,73 @@ test('the camera on the avatar: upload a new profile photo, then choose another 
   const removed = await page.request.delete(`/api/people/${person.id}`, { headers: HEADERS });
   expect(removed.status()).toBe(204);
   expect(storedFiles()).toHaveLength(before);
+});
+
+test('tag a person in any family photo, and make it someone’s profile photo, at phone width (step 58a)', async ({
+  adminPage: page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  const family = surname('Hale');
+  const mk = async (givenName: string, birth: string) => {
+    const person = await createPerson(page.request, { givenName, surname: family, gender: 'female', birth });
+    made.push(person.id);
+    return person;
+  };
+  const iris = await mk('Iris', '1950');
+  const june = await mk('June', '1975');
+  const nell = await mk('Nell', '1978');
+  // A photo of Iris, uploaded over the API (the screens for that are covered above).
+  const uploaded = await page.request.post(`/api/people/${iris.id}/photos`, {
+    headers: { ...HEADERS, 'Content-Type': 'image/png' },
+    data: makePng({ tint: 90 }),
+  });
+  expect(uploaded.status()).toBe(201);
+  const photoId = ((await uploaded.json()) as { photo: { id: string } }).photo.id;
+  const fits = () =>
+    expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+  // Media, filtered on Iris: open her photo, Tag a person…, find June by name (only people this account may change are offered).
+  await page.goto('/media');
+  await page.getByRole('combobox', { name: 'Show photos of' }).fill(`Iris ${family}`);
+  await page.getByRole('option', { name: new RegExp(`Iris ${family}`) }).click();
+  await page.getByRole('button', { name: `Open photo of Iris ${family}` }).click();
+  await page
+    .getByRole('dialog', { name: `Photo of Iris ${family}` })
+    .getByRole('button', { name: 'Tag a person…' })
+    .click();
+  const tagDialog = page.getByRole('dialog', { name: 'Tag a person in this photo' });
+  await tagDialog.getByRole('combobox', { name: 'Person' }).fill(`June ${family}`);
+  await tagDialog.getByRole('option', { name: new RegExp(`June ${family}`) }).click();
+  await fits();
+  await tagDialog.getByRole('button', { name: 'Tag', exact: true }).click();
+  await expect(tagDialog).toBeHidden();
+  await expect(page.getByText(`June ${family} is tagged in this photo.`)).toBeVisible();
+  await expect
+    .poll(() =>
+      dbExec(`select person_id from media_people where media_id = '${photoId}' order by person_id`)
+        .split('\n')
+        .filter(Boolean)
+        .sort(),
+    )
+    .toEqual([iris.id, june.id].sort());
+
+  // Nell is not in it: her camera's "Choose a photo" opens on all family photos (she is in none), and picking Iris's photo tags
+  // her in it and makes it her profile photo.
+  await page.goto(`/people/${nell.id}`);
+  await page.locator('.profile-avatar .photo-button').click();
+  await page.getByRole('menu', { name: 'Add profile photo' }).getByRole('menuitem', { name: 'Choose a photo' }).click();
+  const picker = page.getByRole('dialog', { name: `Choose a profile photo for Nell ${family}` });
+  await expect(picker.getByRole('radio', { name: 'All family photos' })).toBeChecked();
+  await fits();
+  await picker.locator(`button:has(img[src="/api/media/${photoId}/avatar"])`).click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByText('Profile photo changed.')).toBeVisible();
+  await expect(page.locator('.profile-avatar img')).toHaveAttribute('src', `/api/media/${photoId}/avatar`);
+  expect(photosOf(nell.id)).toEqual([photoId]);
+
+  // Deleting Iris keeps the photo: it shows June and Nell too now.
+  const removed = await page.request.delete(`/api/people/${iris.id}`, { headers: HEADERS });
+  expect(removed.status()).toBe(204);
+  expect(photosOf(june.id)).toEqual([photoId]);
 });
