@@ -230,10 +230,17 @@ test('Emails lists the templates, previews the invitation in a sandboxed frame, 
   await expect(page).toHaveURL(/\/admin\/emails\/invitation$/);
   await expect(page.getByRole('heading', { name: 'Emails', level: 1 })).toBeVisible();
   const list = page.getByRole('region', { name: 'Email templates' });
-  // Four account and security emails, and the three birthday reminders (step 57b).
-  await expect(list.getByRole('link')).toHaveCount(7);
+  // Four account and security emails, the three birthday reminders (step 57b) and the weekly digest (step 57c).
+  await expect(list.getByRole('link')).toHaveCount(8);
+  await expect(list.getByRole('link', { name: /Weekly digest/ })).toHaveAttribute(
+    'href',
+    '/admin/emails/weekly_digest',
+  );
   await expect(
-    list.getByRole('listitem').filter({ hasText: 'Weekly digest' }).getByText('Next', { exact: true }),
+    list
+      .getByRole('listitem')
+      .filter({ hasText: 'An admin edited your medical record' })
+      .getByText('Next', { exact: true }),
   ).toBeVisible();
 
   // The preview is the API's rendering of the Hale sample, in a frame that may run nothing.
