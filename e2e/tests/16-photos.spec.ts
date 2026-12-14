@@ -8,10 +8,33 @@ import { createPerson } from '../support/api.js';
 import { surname } from '../support/data.js';
 import { expect, test } from '../support/fixtures.js';
 import { makePng } from '../support/images.js';
-import { BASE_URL, dbExec, storedFiles, storedFilesContain } from '../support/stack.js';
+import { BASE_URL, dbExec, readStoredFiles, storedFiles } from '../support/stack.js';
 
 const CHOOSE = 'Choose a photo (JPEG, PNG or WebP, up to 10 MB)';
 const HEADERS = { 'X-KinShip-Request': '1', Origin: BASE_URL };
+
+// What a sealed file must start with (ADR 0033: "KSFL", format version 1), and two 8-byte runs every PNG holds: its signature and
+// the start of its IHDR chunk (length 13, then the type). Eight known bytes cannot turn up in ciphertext by chance (one in 2^64 for
+// each place they could start); the three letters "PNG" once did.
+const SEALED = Buffer.from('KSFL\x01', 'latin1');
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IHDR = Buffer.from([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+
+// The people each test makes, deleted after it whether it passed or not (their photos and files go with them), so a failure never
+// leaves rows or files behind for its retry or for the next test.
+const made: string[] = [];
+test.afterEach(async ({ adminApi }) => {
+  for (const id of made.splice(0)) {
+    const response = await adminApi.delete(`/api/people/${id}`, { headers: HEADERS });
+    expect([204, 404]).toContain(response.status());
+  }
+});
+
+/** The ids of the photos that show this person. */
+const photosOf = (personId: string): string[] =>
+  dbExec(`select media_id from media_people where person_id = '${personId}' order by media_id`)
+    .split('\n')
+    .filter(Boolean);
 
 test('add a photo, its date, the profile photo; encrypted on disk; refuse bad files; delete it', async ({
   adminPage: page,
@@ -24,7 +47,9 @@ test('add a photo, its date, the profile photo; encrypted on disk; refuse bad fi
     gender: 'female',
     birth: '1990',
   });
-  const before = storedFiles().length;
+  made.push(person.id);
+  const beforeNames = storedFiles();
+  const before = beforeNames.length;
   await page.goto(`/people/${person.id}`);
   await expect(page.getByRole('heading', { name: `Lena ${family}`, level: 1 })).toBeVisible();
   await expect(page.getByText('No photos yet. Add the first one.')).toBeVisible();
@@ -65,12 +90,22 @@ test('add a photo, its date, the profile photo; encrypted on disk; refuse bad fi
   await expect(added.getByText(/The photo says it was taken on/)).toBeVisible();
   await added.getByRole('button', { name: 'Save date' }).click();
   await expect(added).toBeHidden();
-  expect(dbExec(`select count(*) from media_files where taken_on = '2019-07-04'`)).toBe('1');
+  const photos = photosOf(person.id);
+  expect(photos).toHaveLength(1);
+  const photo = photos[0] ?? '';
+  expect(dbExec(`select count(*) from media_files where id = '${photo}' and taken_on = '2019-07-04'`)).toBe('1');
 
-  // On disk: two sealed files, and nothing in them is a picture.
+  // On disk: two new sealed files, and nothing in them is a picture.
+  const newFiles = storedFiles().filter((name) => !beforeNames.includes(name));
+  expect(newFiles).toHaveLength(2);
   expect(storedFiles()).toHaveLength(before + 2);
-  expect(storedFilesContain('IHDR')).toBe(false);
-  expect(storedFilesContain('PNG')).toBe(false);
+  const sealed = readStoredFiles(newFiles);
+  expect([...sealed.keys()].sort()).toEqual([...newFiles].sort());
+  for (const [name, bytes] of sealed) {
+    expect(bytes.subarray(0, SEALED.length).equals(SEALED), `${name} starts as a sealed file`).toBe(true);
+    expect(bytes.includes(PNG_SIGNATURE), `${name} holds no PNG signature`).toBe(false);
+    expect(bytes.includes(PNG_IHDR), `${name} holds no PNG header chunk`).toBe(false);
+  }
 
   // Open it, see it full size and its date, make it the profile photo.
   await page.getByRole('button', { name: 'Open photo 1 of 1' }).click();
@@ -116,7 +151,6 @@ test('add a photo, its date, the profile photo; encrypted on disk; refuse bad fi
   await expect(fromMedia).toBeHidden();
 
   // Pictures are for signed-in accounts only.
-  const photo = dbExec(`select id from media_files where uploaded_by is not null order by created_at desc limit 1`);
   const stranger = await request.newContext({ baseURL: BASE_URL });
   expect((await stranger.get(`/api/media/${photo}/full`)).status()).toBe(401);
   await stranger.dispose();
@@ -138,7 +172,7 @@ test('add a photo, its date, the profile photo; encrypted on disk; refuse bad fi
   await expect(page.getByText('No photos yet. Add the first one.')).toBeVisible();
   await expect(page.locator('.profile-avatar img')).toHaveCount(0);
   expect(storedFiles()).toHaveLength(before);
-  expect(dbExec(`select count(*) from media_files`)).toBe('0');
+  expect(dbExec(`select count(*) from media_files where id = '${photo}'`)).toBe('0');
 });
 
 test('deleting a person says how many photos go with them, and removes the files', async ({ adminPage: page }) => {
@@ -149,6 +183,7 @@ test('deleting a person says how many photos go with them, and removes the files
     gender: 'female',
     birth: '1985',
   });
+  made.push(person.id);
   const before = storedFiles().length;
   await page.goto(`/people/${person.id}`);
   const input = page.getByLabel(CHOOSE);
@@ -158,13 +193,15 @@ test('deleting a person says how many photos go with them, and removes the files
   }
   await expect(page.getByRole('list', { name: 'Photos' }).getByRole('listitem')).toHaveCount(2);
   expect(storedFiles()).toHaveLength(before + 4);
+  const photos = photosOf(person.id);
+  expect(photos).toHaveLength(2);
 
   await page.getByRole('button', { name: 'Delete person' }).click();
   const dialog = page.getByRole('dialog', { name: `Delete Ines ${family}?` });
   await expect(dialog.getByText('2 photos that show only this person will be deleted with them.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Delete person' }).click();
   await expect(page).toHaveURL(/\/people$/);
-  expect(dbExec(`select count(*) from media_files`)).toBe('0');
+  expect(dbExec(`select count(*) from media_files where id in ('${photos.join("', '")}')`)).toBe('0');
   expect(storedFiles()).toHaveLength(before);
 });
 
@@ -179,6 +216,7 @@ test('the camera on the avatar: upload a new profile photo, then choose another 
     gender: 'female',
     birth: '1992',
   });
+  made.push(person.id);
   const before = storedFiles().length;
   await page.goto(`/people/${person.id}`);
   await expect(page.getByRole('heading', { name: `Mira ${family}`, level: 1 })).toBeVisible();

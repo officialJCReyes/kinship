@@ -163,26 +163,26 @@ export function storedFiles(): string[] {
     .filter(Boolean);
 }
 
-/** Does any stored photo file contain these bytes? (A photo file must never contain a picture's own bytes.) */
-export function storedFilesContain(text: string): boolean {
-  const result = spawnSync(
-    'docker',
-    [
-      'compose',
-      '--project-name',
-      PROJECT,
-      '--project-directory',
-      WORK_DIR,
-      'exec',
-      '-T',
-      'api',
-      'sh',
-      '-c',
-      `grep -rlF -- '${text}' /var/lib/kinship/files/objects`,
-    ],
-    { encoding: 'utf8' },
-  );
-  return result.stdout.trim().length > 0;
+/**
+ * The bytes on disk of the named stored files, read inside the api container (the files belong to its user, in folders only it
+ * can open). Tests compare them against long, known byte sequences: a search for a short text in ciphertext can match by chance.
+ */
+export function readStoredFiles(names: string[]): Map<string, Buffer> {
+  const script = [
+    "const { readFileSync } = require('node:fs');",
+    'for (const name of process.argv.slice(1)) {',
+    "  if (!/^[0-9a-f]{32}$/.test(name)) throw new Error('not a storage id: ' + name);",
+    "  const path = '/var/lib/kinship/files/objects/' + name.slice(0, 2) + '/' + name;",
+    "  console.log(name + ' ' + readFileSync(path).toString('base64'));",
+    '}',
+  ].join('\n');
+  const out = compose(['exec', '-T', 'api', 'node', '-e', script, ...names]);
+  const files = new Map<string, Buffer>();
+  for (const line of out.split('\n')) {
+    const [name, base64] = line.trim().split(' ');
+    if (name && base64 !== undefined) files.set(name, Buffer.from(base64, 'base64'));
+  }
+  return files;
 }
 
 /** Runs one SQL statement in the database container as the owner role (to arrange or read what no screen can). */
