@@ -9,7 +9,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, detailFor, haleRoutes, MEMBER, PEOPLE, READER } from './family.js';
 import type { MockRoute } from './helpers.js';
-import { calls, mockApi, renderApp } from './helpers.js';
+import { calls, mockApi, renderApp, closeCropAfterNewPhoto } from './helpers.js';
 
 afterEach(() => {
   cleanup();
@@ -187,7 +187,7 @@ describe('Photo actions on a profile’s Photos card', () => {
     const before = loads();
     fireEvent.click(items[0]!);
     await waitFor(() => expect(patchBody(fetchMock, '/api/people/ben')).toEqual({ photoMediaId: 'p1' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await closeCropAfterNewPhoto('Ben Hale');
     expect(await screen.findByText('Profile photo set for Ben Hale.')).toBeTruthy();
     await waitFor(() => expect(loads()).toBeGreaterThan(before));
     // The profile photo's tile keeps its marker.

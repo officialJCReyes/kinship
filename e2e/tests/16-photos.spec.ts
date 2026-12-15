@@ -109,11 +109,17 @@ test('add a photo, its date, the profile photo; encrypted on disk; refuse bad fi
 
   // Open it, see it full size and its date, make it the profile photo.
   await page.getByRole('button', { name: 'Open photo 1 of 1' }).click();
-  const viewer = page.getByRole('dialog', { name: `Photo of Lena ${family}` });
+  // exact: the crop dialog that follows is "Crop the profile photo of Lena …", which holds the viewer's name.
+  const viewer = page.getByRole('dialog', { name: `Photo of Lena ${family}`, exact: true });
   await expect(viewer.locator('img.photo-full')).toHaveJSProperty('naturalWidth', 64);
   await expect(viewer.locator('.photo-dialog-facts')).toContainText('2019');
   await viewer.getByRole('button', { name: 'Set as profile photo' }).click();
   await expect(viewer).toBeHidden();
+  // A new profile photo opens its crop (step 58c) with the automatic crop filled in; Cancel keeps that one.
+  const crop = page.getByRole('dialog', { name: `Crop the profile photo of Lena ${family}` });
+  await expect(crop.getByRole('group', { name: `The photo of Lena ${family} in the circle` })).toBeVisible();
+  await crop.getByRole('button', { name: 'Cancel' }).click();
+  await expect(crop).toBeHidden();
   await expect(page.locator('.profile-avatar img')).toHaveJSProperty('naturalWidth', 192);
   await expect(page.locator('.profile-avatar img')).toHaveAttribute('alt', '');
   expect(dbExec(`select photo_media_id is not null from people where id = '${person.id}'`)).toBe('t');
@@ -235,6 +241,10 @@ test('the camera on the avatar: upload a new profile photo, then choose another 
   await menu.getByRole('menuitem', { name: 'Upload a new photo' }).click();
   await (await chooser).setFiles({ name: 'first.png', mimeType: 'image/png', buffer: makePng({ tint: 30 }) });
   await page.getByRole('dialog', { name: 'Photo added' }).getByRole('button', { name: 'Leave it empty' }).click();
+  // Then its crop (step 58c); Cancel keeps the automatic one.
+  const firstCrop = page.getByRole('dialog', { name: `Crop the profile photo of Mira ${family}` });
+  await firstCrop.getByRole('button', { name: 'Cancel' }).click();
+  await expect(firstCrop).toBeHidden();
   await expect(page.locator('.profile-avatar img')).toHaveJSProperty('naturalWidth', 192);
   const first = await page.locator('.profile-avatar img').getAttribute('src');
 
@@ -260,6 +270,9 @@ test('the camera on the avatar: upload a new profile photo, then choose another 
   await picker.getByRole('button', { name: 'Use photo 1 as the profile photo' }).click();
   await expect(picker).toBeHidden();
   await expect(page.getByText('Profile photo changed.')).toBeVisible();
+  const secondCrop = page.getByRole('dialog', { name: `Crop the profile photo of Mira ${family}` });
+  await secondCrop.getByRole('button', { name: 'Cancel' }).click();
+  await expect(secondCrop).toBeHidden();
   await expect(panel.locator('.profile-avatar img')).not.toHaveAttribute('src', first ?? '');
   const now = await panel.locator('.profile-avatar img').getAttribute('src');
   await expect(page.locator(`[data-node="${person.id}"] image`).first()).toHaveAttribute('href', now ?? '');
@@ -286,7 +299,7 @@ test('the camera on the avatar: upload a new profile photo, then choose another 
   expect(storedFiles()).toHaveLength(before);
 });
 
-test('tag a person in any family photo, and make it someone’s profile photo, at phone width (step 58a)', async ({
+test('tag a person in any family photo, make it someone’s profile photo and crop it, at phone width (steps 58a, 58c)', async ({
   adminPage: page,
 }) => {
   test.setTimeout(120_000);
@@ -348,6 +361,42 @@ test('tag a person in any family photo, and make it someone’s profile photo, a
   await expect(page.getByText('Profile photo changed.')).toBeVisible();
   await expect(page.locator('.profile-avatar img')).toHaveAttribute('src', `/api/media/${photoId}/avatar`);
   expect(photosOf(nell.id)).toEqual([photoId]);
+
+  // Step 58c: the crop opens by itself with the automatic crop filled in. The photo is 64 x 48, so the square is 48 px and moves
+  // sideways only: one arrow key moves it one pixel. Saved, Nell's picture is her own crop; Iris's photo does not change.
+  const crop = page.getByRole('dialog', { name: `Crop the profile photo of Nell ${family}` });
+  const frame = crop.getByRole('group', { name: `The photo of Nell ${family} in the circle` });
+  await expect(frame).toHaveAttribute('data-crop', /^\d+,0,48$/);
+  await fits();
+  const autoX = Number(((await frame.getAttribute('data-crop')) ?? '0').split(',')[0]);
+  const wantX = autoX < 16 ? autoX + 1 : autoX - 1;
+  await frame.focus();
+  await page.keyboard.press(autoX < 16 ? 'ArrowRight' : 'ArrowLeft');
+  await expect(frame).toHaveAttribute('data-crop', `${wantX},0,48`);
+  await crop.getByRole('button', { name: 'Save crop' }).click();
+  await expect(crop).toBeHidden();
+  await expect(page.getByText(`Crop saved for Nell ${family}.`)).toBeVisible();
+  await expect(page.locator('.profile-avatar img')).toHaveAttribute('src', /^\/api\/avatars\/[0-9a-f-]+$/);
+  await expect(page.locator('.profile-avatar img')).toHaveJSProperty('naturalWidth', 192);
+  expect(dbExec(`select x || ',' || y || ',' || size from person_avatars where person_id = '${nell.id}'`)).toBe(
+    `${wantX},0,48`,
+  );
+
+  // "Adjust crop" opens it again on the saved one; "Use the automatic crop" in the menu goes back to the photo's own avatar.
+  await page.locator('.profile-avatar .photo-button').click();
+  await page.getByRole('menu', { name: 'Change profile photo' }).getByRole('menuitem', { name: 'Adjust crop' }).click();
+  await expect(frame).toHaveAttribute('data-crop', `${wantX},0,48`);
+  await fits();
+  await crop.getByRole('button', { name: 'Cancel' }).click();
+  await expect(crop).toBeHidden();
+  await page.locator('.profile-avatar .photo-button').click();
+  await page
+    .getByRole('menu', { name: 'Change profile photo' })
+    .getByRole('menuitem', { name: 'Use the automatic crop' })
+    .click();
+  await expect(page.getByText(`Nell ${family} is back to the automatic crop.`)).toBeVisible();
+  await expect(page.locator('.profile-avatar img')).toHaveAttribute('src', `/api/media/${photoId}/avatar`);
+  expect(dbExec(`select count(*) from person_avatars where person_id = '${nell.id}'`)).toBe('0');
 
   // Deleting Iris keeps the photo: it shows June and Nell too now.
   const removed = await page.request.delete(`/api/people/${iris.id}`, { headers: HEADERS });

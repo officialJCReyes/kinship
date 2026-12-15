@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { App } from '../src/App.js';
 
 export type MockReply = { status: number; body?: unknown; text?: string } | 'network-error' | 'never';
@@ -153,4 +153,15 @@ export async function chooseFromAccountMenu(name: string): Promise<void> {
   const { fireEvent, screen } = await import('@testing-library/react');
   fireEvent.click(await screen.findByRole('button', { name: 'Account menu' }));
   fireEvent.click(await screen.findByRole('menuitem', { name }));
+}
+
+/**
+ * Any new profile photo opens the crop dialog by itself (step 58c). Checks that it opened for this person and is the only dialog,
+ * then closes it (which keeps the automatic crop) and waits until no dialog is left.
+ */
+export async function closeCropAfterNewPhoto(name: string): Promise<void> {
+  const crop = await screen.findByRole('dialog', { name: `Crop the profile photo of ${name}` });
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  fireEvent.click(within(crop).getAllByRole('button', { name: 'Close' })[0]!);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }

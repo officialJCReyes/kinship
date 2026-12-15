@@ -1,8 +1,8 @@
 # 0046. Photos: tag a person in any family photo, and a per-person crop
 
-- Status: **Accepted; 58a and 58b built** (JC, step 58: phase 1 report and the answer "go with all recommendations"). 58a is
-  tagging and choosing any family photo as a profile photo, with no migration. 58b is migration 0034, the per-person crop and its
-  picture, and the API. 58c (the crop dialog) adds its section here when it is built.
+- Status: **Accepted; built** (JC, step 58: phase 1 report and the answer "go with all recommendations"). 58a is tagging and
+  choosing any family photo as a profile photo, with no migration. 58b is migration 0034, the per-person crop and its picture,
+  and the API. 58c is the crop dialog and where it opens.
 - Date: 2026-12-14
 - Amends: [0034 Photos](0034-photos-and-media.md) (who a photo shows, and which photos can be a profile photo)
 - Design: `design/kinship-backlog-and-rc-findings.md` (items 3b and 5, "Non-destructive crop"), `design/kinship-0.4.0-plan-and-status.md`
@@ -88,9 +88,31 @@ an upload links a photo to a person. So picking any family photo needs a way to 
   migrations run, and SQL that names a missing table fails, so every query of the crops in backup, test and restore asks
   `to_regclass('public.person_avatars')` first (the restore's files check, inside psql, with `\gexec`).
 
+### The crop dialog (58c)
+- **One dialog for the whole app**, mounted once beside the routes (`CropProvider`; `useOpenCrop()` opens it). So a flow whose
+  own dialog has already closed (the viewer, the tag picker, a grid's Photo actions) can still open it after its change.
+- **The window:** the full-size variant behind a square window (at most 280 px, narrower on a phone), darkened outside the circle
+  that becomes the picture. The photo follows a drag (pointer events, so mouse, pen and touch alike), so the square moves the other
+  way; the **Zoom** slider runs from the whole short side to the smallest crop (96 px, or the short side of a smaller photo),
+  around the square's centre. The window takes the keyboard: the **arrow keys** move a fiftieth of the square (Shift five times as
+  far), **+** and **−** zoom. The maths is pure (`lib/crop.ts`) and always gives whole pixels inside the photo, the square the
+  API accepts.
+- **Save crop** sends the square for the photo it was opened on (`PUT`, 409 `photo_changed` is shown in words). **Save with
+  nothing moved sends nothing**: an automatic crop stays automatic (no file is made), and a saved one stays as it is. **Use the
+  automatic crop** (only when one is saved) deletes it. **Cancel changes nothing.**
+- **Where it opens:**
+  - **"Adjust crop"** in the camera menu (profile header and the tree's person panel), whenever there is a profile photo, and in
+    the photo viewer on the person's profile photo, for someone who may change them.
+  - **"Use the automatic crop"** in the camera menu, only when a crop is saved: it goes back without opening the dialog.
+  - **By itself after any new profile photo**, with the automatic crop filled in: the camera's upload (after the date step), its
+    "Choose a photo", the viewer's "Set as profile photo", "Use as profile photo of…", and a grid's Photo actions. Its text then
+    says that Cancel keeps the automatic crop (question 5).
+- **The picture everywhere:** every round picture of a person (the profile, the panel, the tree's cards, the People list, the
+  account menu, the relationship diagram) shows `/api/avatars/:avatarId` when the person has a saved crop, and the photo's own
+  avatar otherwise (`avatarUrl()`). Photo grids and the Media page keep showing each photo's own avatar: a thumbnail is the
+  photo's, not a person's.
+
 ## Consequences
 - Several people per photo now happens through the screens; the tables always allowed it (0021).
 - The tag and the profile photo are two requests from the browser. If the second fails, the person stays tagged, which is true
   and harmless; the error is shown and the choice can be repeated.
-- The web interface does not use `avatarId` yet: 58c shows the saved crop wherever a person's picture is drawn, with the crop
-  dialog.

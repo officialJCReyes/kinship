@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Avatar } from '../src/components/Avatar.js';
 import { ADMIN, detailFor, haleRoutes, MEMBER, READER } from './family.js';
 import type { MockRoute } from './helpers.js';
-import { calls, mockApi, renderApp } from './helpers.js';
+import { calls, mockApi, renderApp, closeCropAfterNewPhoto } from './helpers.js';
 
 afterEach(() => {
   cleanup();
@@ -280,12 +280,43 @@ describe('one photo', () => {
     expect(within(dialog).getByText('This is the profile photo.')).toBeTruthy();
   });
 
+  it('the profile photo’s viewer offers "Adjust crop", which opens the crop on it (step 58c)', async () => {
+    const { dialog } = await open(
+      [PHOTO('a')],
+      ADMIN,
+      {
+        'GET /api/people/ben/avatar-crop': {
+          status: 200,
+          body: { mediaId: 'a', x: 0, y: 0, size: 48, width: 64, height: 48, automatic: true, avatarId: null },
+        },
+      },
+      { photoMediaId: 'a' },
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Adjust crop' }));
+    const crop = await screen.findByRole('dialog', { name: 'Crop the profile photo of Ben Hale' });
+    expect((await within(crop).findByRole('group')).getAttribute('data-crop')).toBe('0,0,48');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('offers no "Adjust crop" for a photo that is not the profile photo, nor to someone who may not change the person', async () => {
+    const { dialog } = await open([PHOTO('a')]);
+    expect(within(dialog).queryByRole('button', { name: 'Adjust crop' })).toBeNull();
+    cleanup();
+    const other = await open(
+      [PHOTO('a', { permissions: { edit: false, delete: false } })],
+      READER,
+      {},
+      { photoMediaId: 'a' },
+    );
+    expect(within(other.dialog).queryByRole('button', { name: 'Adjust crop' })).toBeNull();
+  });
+
   it('sets the profile photo', async () => {
     const { fetchMock, dialog } = await open([PHOTO('a')], ADMIN, {
       'PATCH /api/people/ben': { status: 200, body: { person: detailFor(ADMIN, 'ben').person, warnings: [] } },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Set as profile photo' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await closeCropAfterNewPhoto('Ben Hale');
     expect(JSON.parse(String(lastBody(fetchMock, 'PATCH /api/people/ben')!.body))).toEqual({ photoMediaId: 'a' });
   });
 

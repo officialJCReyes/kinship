@@ -15,6 +15,7 @@ import { t } from '../i18n.js';
 import { displayName } from '../lib/names.js';
 import { photoErrorMessage } from '../lib/photos.js';
 import { useNotices } from '../notices.js';
+import { useOpenCrop } from './crop.js';
 import { isAdmin } from './permissions.js';
 import { peopleKey, useRefreshPeople } from './queries.js';
 
@@ -48,6 +49,7 @@ export function PhotoActions({
   });
   const refresh = useRefreshPeople();
   const { notify } = useNotices();
+  const openCrop = useOpenCrop();
   const set = useMutation({
     mutationFn: (personId: string) => api.updatePerson(personId, { photoMediaId: mediaId }),
   });
@@ -66,6 +68,8 @@ export function PhotoActions({
       onSuccess: async () => {
         await refresh();
         notify('success', t('photo.notice.profileSetFor', { name }));
+        // A new profile photo: its crop next, with the automatic one filled in (step 58c).
+        openCrop({ personId: detail.person.id, name, fresh: true });
       },
       onError: (error) => notify('warning', photoErrorMessage(error)),
     });

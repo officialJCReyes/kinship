@@ -31,6 +31,7 @@ import { EnrolPage } from './pages/EnrolPage.js';
 import { RelationshipPage } from './pages/RelationshipPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { NoticeList, NoticeProvider } from './notices.js';
+import { CropProvider } from './people/crop.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
 import { PeoplePage } from './pages/PeoplePage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
@@ -160,95 +161,97 @@ export function App() {
   if (mismatch) return <VersionMismatchPage mismatch={mismatch} />;
   return (
     <NoticeProvider>
-      <a className="skip-link" href="#main">
-        {t('app.skipToContent')}
-      </a>
-      <header className="site-header">
-        <div className="page-width site-header-inner">
-          <Link to="/" className="brand" aria-label={t('app.homeLink')}>
-            <Logo height={38} />
-          </Link>
-          {signedIn ? (
-            <nav aria-label={t('nav.main')}>
-              <NavLink to="/" end>
-                {t('nav.home')}
-              </NavLink>
-              <Link to="/tree" aria-current={showTreeSections ? 'page' : undefined}>
-                {t('nav.tree')}
-              </Link>
-              <NavLink to="/people" end>
-                {t('nav.people')}
-              </NavLink>
-              <NavLink to="/media" end>
-                {t('nav.media')}
-              </NavLink>
-            </nav>
-          ) : null}
-          {session.data ? (
-            <div className="header-tools">
-              <Bell user={session.data.user} />
-              <AccountMenu user={session.data.user} />
-            </div>
-          ) : null}
-        </div>
-      </header>
-      {showTreeSections ? (
-        <nav className="subnav" aria-label={t('nav.treeSections')}>
-          <div className="page-width subnav-inner">
-            <Link to="/tree" aria-current={onFinder ? undefined : 'page'}>
-              {t('nav.chart')}
+      <CropProvider>
+        <a className="skip-link" href="#main">
+          {t('app.skipToContent')}
+        </a>
+        <header className="site-header">
+          <div className="page-width site-header-inner">
+            <Link to="/" className="brand" aria-label={t('app.homeLink')}>
+              <Logo height={38} />
             </Link>
-            <NavLink to="/relationship">{t('nav.relationship')}</NavLink>
+            {signedIn ? (
+              <nav aria-label={t('nav.main')}>
+                <NavLink to="/" end>
+                  {t('nav.home')}
+                </NavLink>
+                <Link to="/tree" aria-current={showTreeSections ? 'page' : undefined}>
+                  {t('nav.tree')}
+                </Link>
+                <NavLink to="/people" end>
+                  {t('nav.people')}
+                </NavLink>
+                <NavLink to="/media" end>
+                  {t('nav.media')}
+                </NavLink>
+              </nav>
+            ) : null}
+            {session.data ? (
+              <div className="header-tools">
+                <Bell user={session.data.user} />
+                <AccountMenu user={session.data.user} />
+              </div>
+            ) : null}
           </div>
-        </nav>
-      ) : null}
-      <main id="main" className={fullWidth ? 'tree-main' : 'page-width'}>
-        <NoticeList />
-        <BreakGlassPrompt />
-        <Routes
-          key={
-            onSettings
-              ? 'settings'
-              : onTree
-                ? display.dateFormat
-                : `${display.dateFormat}|${display.nameForm}|${display.showPrefix}|${display.showSuffix}|${display.showDeceasedMark}`
-          }
-        >
-          <Route path="/setup" element={<SetupRoute />} />
-          <Route path="/login" element={<LoginRoute />} />
-          <Route path="/enrol" element={<EnrolRoute />} />
-          {/* Invitations, set-password links, "Secure my account" and "Forgot password?": for people who are not signed in,
+        </header>
+        {showTreeSections ? (
+          <nav className="subnav" aria-label={t('nav.treeSections')}>
+            <div className="page-width subnav-inner">
+              <Link to="/tree" aria-current={onFinder ? undefined : 'page'}>
+                {t('nav.chart')}
+              </Link>
+              <NavLink to="/relationship">{t('nav.relationship')}</NavLink>
+            </div>
+          </nav>
+        ) : null}
+        <main id="main" className={fullWidth ? 'tree-main' : 'page-width'}>
+          <NoticeList />
+          <BreakGlassPrompt />
+          <Routes
+            key={
+              onSettings
+                ? 'settings'
+                : onTree
+                  ? display.dateFormat
+                  : `${display.dateFormat}|${display.nameForm}|${display.showPrefix}|${display.showSuffix}|${display.showDeceasedMark}`
+            }
+          >
+            <Route path="/setup" element={<SetupRoute />} />
+            <Route path="/login" element={<LoginRoute />} />
+            <Route path="/enrol" element={<EnrolRoute />} />
+            {/* Invitations, set-password links, "Secure my account" and "Forgot password?": for people who are not signed in,
               so outside RequireSignIn. */}
-          <Route path="/invite" element={<LinkPage />} />
-          <Route path="/reset" element={<LinkPage />} />
-          <Route path="/secure" element={<SecurePage />} />
-          <Route path="/forgot" element={<ForgotPage />} />
-          <Route element={<RequireSignIn />}>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/tree" element={<TreeIndexPage />} />
-            <Route path="/tree/:id" element={<TreePage />} />
-            <Route path="/relationship" element={<RelationshipPage />} />
-            <Route path="/people" element={<PeoplePage />} />
-            <Route path="/media" element={<MediaPage />} />
-            <Route path="/people/:id" element={<ProfilePage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/about" element={<AboutPage />} />
-            <Route path="/deployment" element={<DeploymentPage />} />
-            <Route path="/admin" element={<AdminLayout />}>
-              <Route index element={<Navigate to="/admin/users" replace />} />
-              <Route path="users" element={<AdminUsersPage />} />
-              <Route path="storage" element={<AdminStoragePage />} />
-              <Route path="emails" element={<AdminEmailsPage />} />
-              <Route path="emails/:id" element={<AdminEmailsPage />} />
-              <Route path="backups" element={<AdminBackupsPage />} />
-              <Route path="sso" element={<AdminSsoPage />} />
-              <Route path="updates" element={<AdminUpdatesPage />} />
-              <Route path="*" element={<NotFoundPage />} />
+            <Route path="/invite" element={<LinkPage />} />
+            <Route path="/reset" element={<LinkPage />} />
+            <Route path="/secure" element={<SecurePage />} />
+            <Route path="/forgot" element={<ForgotPage />} />
+            <Route element={<RequireSignIn />}>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/tree" element={<TreeIndexPage />} />
+              <Route path="/tree/:id" element={<TreePage />} />
+              <Route path="/relationship" element={<RelationshipPage />} />
+              <Route path="/people" element={<PeoplePage />} />
+              <Route path="/media" element={<MediaPage />} />
+              <Route path="/people/:id" element={<ProfilePage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/about" element={<AboutPage />} />
+              <Route path="/deployment" element={<DeploymentPage />} />
+              <Route path="/admin" element={<AdminLayout />}>
+                <Route index element={<Navigate to="/admin/users" replace />} />
+                <Route path="users" element={<AdminUsersPage />} />
+                <Route path="storage" element={<AdminStoragePage />} />
+                <Route path="emails" element={<AdminEmailsPage />} />
+                <Route path="emails/:id" element={<AdminEmailsPage />} />
+                <Route path="backups" element={<AdminBackupsPage />} />
+                <Route path="sso" element={<AdminSsoPage />} />
+                <Route path="updates" element={<AdminUpdatesPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
             </Route>
-          </Route>
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
-      </main>
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </main>
+      </CropProvider>
     </NoticeProvider>
   );
 }

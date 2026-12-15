@@ -17,6 +17,8 @@ import { formatDate, isValidDateText } from '../lib/dates.js';
 import { displayName } from '../lib/names.js';
 import { checkPhotoFile, PHOTO_ACCEPT, photoErrorMessage, photoUrl } from '../lib/photos.js';
 import { useNotices } from '../notices.js';
+import { useOpenCrop } from './crop.js';
+import type { CropTarget } from './crop.js';
 import { PhotoActions } from './PhotoActions.js';
 import { peopleKey, useRefreshPeople } from './queries.js';
 
@@ -219,7 +221,7 @@ function TagPersonDialog({
   photo: MediaInfo;
   asProfile: boolean;
   onBack: () => void;
-  onDone: (notice: string) => Promise<void>;
+  onDone: (notice: string, crop?: CropTarget) => Promise<void>;
 }) {
   const [chosen, setChosen] = useState<Person | null>(null);
   const tag = useMutation({
@@ -240,7 +242,10 @@ function TagPersonDialog({
           const name = displayName(chosen);
           tag.mutate(chosen, {
             onSuccess: () =>
-              void onDone(asProfile ? t('photo.notice.profileSetFor', { name }) : t('photo.notice.tagged', { name })),
+              void onDone(
+                asProfile ? t('photo.notice.profileSetFor', { name }) : t('photo.notice.tagged', { name }),
+                asProfile ? { personId: chosen.id, name, fresh: true } : undefined,
+              ),
           });
         }}
       >
@@ -288,6 +293,7 @@ export function PhotoDialog({
   const refresh = useRefreshPeople();
   const { notify } = useNotices();
   const me = useSession(false).data?.user;
+  const openCrop = useOpenCrop();
   // Admins and Members may tag the people they may change; a User never (the picker would be empty).
   const mayTag = me !== undefined && me.role !== 'user';
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -307,10 +313,12 @@ export function PhotoDialog({
   const destroy = useMutation({ mutationFn: () => api.deleteMedia(photo.id) });
   const failure = [setProfile, remove, destroy, save].find((m) => m.isError)?.error;
 
-  const done = async (notice: string) => {
+  const done = async (notice: string, crop?: CropTarget) => {
     await refresh();
     notify('success', notice);
     onClose();
+    // A new profile photo: its crop next, with the automatic one filled in (step 58c).
+    if (crop) openCrop(crop);
   };
 
   if (tagging) {
@@ -407,9 +415,27 @@ export function PhotoDialog({
           {person && canEditPerson && !isProfile ? (
             <ActionButton
               disabled={setProfile.isPending}
-              onClick={() => setProfile.mutate(undefined, { onSuccess: () => void done(t('photo.notice.profileSet')) })}
+              onClick={() =>
+                setProfile.mutate(undefined, {
+                  onSuccess: () =>
+                    void done(
+                      t('photo.notice.profileSet'),
+                      person ? { personId: person.id, name, fresh: true } : undefined,
+                    ),
+                })
+              }
             >
               {t('photo.setProfile')}
+            </ActionButton>
+          ) : null}
+          {person && canEditPerson && isProfile ? (
+            <ActionButton
+              onClick={() => {
+                onClose();
+                openCrop({ personId: person.id, name });
+              }}
+            >
+              {t('photo.crop.open')}
             </ActionButton>
           ) : null}
           {person && canEditPerson ? (

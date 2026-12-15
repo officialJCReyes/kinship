@@ -3259,6 +3259,49 @@ a.email-list-item:hover {
   border-radius: 8px;
   background: var(--accent-soft);
 }
+/* The crop dialog (step 58c): the photo behind a square window, darkened outside the circle that becomes the person's picture. */
+.crop-window {
+  position: relative;
+  isolation: isolate;
+  width: min(280px, 100%);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.crop-window:active {
+  cursor: grabbing;
+}
+
+.crop-window:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.crop-window img {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+
+.crop-window::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 200px rgb(0 0 0 / 45%);
+  pointer-events: none;
+}
+
+.crop input[type='range'] {
+  width: 100%;
+}
+
 .photo-full {
   display: block;
   max-width: 100%;
