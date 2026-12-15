@@ -306,7 +306,7 @@ describe('one photo', () => {
     expect(within(dialog).queryByRole('button', { name: 'Adjust crop' })).toBeNull();
     cleanup();
     const other = await open(
-      [PHOTO('a', { permissions: { edit: false, delete: false } })],
+      [PHOTO('a', { permissions: { edit: false, delete: false, location: false } })],
       READER,
       {},
       { photoMediaId: 'a' },
