@@ -793,6 +793,8 @@ export const en = {
   'error.image_too_large': 'That picture is larger than 10 MB.',
   'error.image_too_many_pixels': 'That picture is larger than 50 megapixels.',
   'error.photo_not_linked': 'That photo does not show this person.',
+  'error.invalid_crop': 'That crop does not fit the photo. Choose a square inside it.',
+  'error.photo_changed': 'The profile photo was changed meanwhile. Open it again to adjust the crop.',
   'error.union_not_found': 'That relationship was not found.',
   'error.invalid_given_name': 'Enter a given name (up to 100 characters).',
   'error.invalid_color_scheme': 'Choose one of the four color schemes.',

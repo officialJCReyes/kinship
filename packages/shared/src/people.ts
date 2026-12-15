@@ -104,6 +104,11 @@ export interface Person {
   isPlaceholder: boolean;
   /** The profile photo (a photo linked to this person), or null. */
   photoMediaId: string | null;
+  /**
+   * The person's own crop of that photo (step 58b, ADR 0046): its picture is GET /api/avatars/:avatarId. null: the automatic crop,
+   * the photo's own avatar (GET /api/media/:photoMediaId/avatar). A new id with every saved crop.
+   */
+  avatarId: string | null;
   createdAt: string;
   updatedAt: string;
 }

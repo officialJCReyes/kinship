@@ -78,7 +78,7 @@ afterAll(async () => {
 describe('the routes', () => {
   it('are exactly the ones the shared package lists', () => {
     const mine = registered
-      .filter((r) => /^\w+ \/api\/(media|people\/:id\/photos)/.test(r) && !r.startsWith('HEAD '))
+      .filter((r) => /^\w+ \/api\/(media|avatars|people\/:id\/(photos|avatar-crop))/.test(r) && !r.startsWith('HEAD '))
       .sort();
     expect(mine).toEqual(MEDIA_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
   });

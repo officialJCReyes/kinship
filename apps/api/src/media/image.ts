@@ -111,3 +111,61 @@ async function process(input: Buffer): Promise<ProcessedImage> {
 export function processImage(input: Buffer): Promise<ProcessedImage> {
   return oneAtATime(() => process(input));
 }
+
+// ---- the per-person crop (step 58b, ADR 0046) ----------------------------------------------------------------------------------
+
+/** A square in pixels of the full-size variant. */
+export interface CropSquare {
+  x: number;
+  y: number;
+  size: number;
+}
+
+/**
+ * The automatic crop of a full-size variant: the biggest square that fits, placed where sharp's `attention` strategy puts it, the
+ * same strategy that made the photo's own avatar at upload. sharp reports where it cut (as a negative offset), so cutting a square
+ * as big as the short side gives the place in full-size pixels.
+ */
+async function automaticCrop(full: Buffer): Promise<CropSquare> {
+  try {
+    const source = sharp(full, { limitInputPixels: PHOTO_LIMITS.maxPixels, failOn: 'error' });
+    const meta = await source.metadata();
+    const width = meta.width ?? 0;
+    const height = meta.height ?? 0;
+    const size = Math.min(width, height);
+    if (size < 1) throw new Error('no pixels');
+    const { info } = await source
+      .resize(size, size, { fit: 'cover', position: 'attention' })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const clamp = (offset: number | undefined, room: number) => Math.min(Math.abs(offset ?? 0), room);
+    return { x: clamp(info.cropOffsetLeft, width - size), y: clamp(info.cropOffsetTop, height - size), size };
+  } catch {
+    throw new ApiError(500, 'internal_error');
+  }
+}
+
+/** Cuts the square out of a full-size variant and makes the 192 px avatar of it, in the photo's own type. */
+async function cutAvatar(full: Buffer, mime: PhotoMime, crop: CropSquare): Promise<Buffer> {
+  try {
+    const source = sharp(full, { limitInputPixels: PHOTO_LIMITS.maxPixels, failOn: 'error' });
+    return await encode(
+      source
+        .extract({ left: crop.x, top: crop.y, width: crop.size, height: crop.size })
+        .resize(PHOTO_LIMITS.avatarPx, PHOTO_LIMITS.avatarPx, { fit: 'fill' }),
+      mime,
+    ).toBuffer();
+  } catch {
+    throw new ApiError(500, 'internal_error');
+  }
+}
+
+/** The automatic crop of a full-size variant. In the same one-at-a-time queue as uploads. */
+export function autoCropOf(full: Buffer): Promise<CropSquare> {
+  return oneAtATime(() => automaticCrop(full));
+}
+
+/** The 192 px avatar of a square of a full-size variant. In the same one-at-a-time queue as uploads. */
+export function avatarOf(full: Buffer, mime: PhotoMime, crop: CropSquare): Promise<Buffer> {
+  return oneAtATime(() => cutAvatar(full, mime, crop));
+}

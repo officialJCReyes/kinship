@@ -36,6 +36,7 @@ import {
   writeIntent,
   writeSweepHold,
 } from './restore-files.js';
+import { storedFilesBytes } from './files.js';
 import type { FilesIndex } from './files.js';
 import { statSync } from 'node:fs';
 import type { BackupContext, OpenArchive } from './archive.js';
@@ -140,6 +141,9 @@ END`)};`,
       '\\pset format unaligned',
       `\\echo ${IDS_BEGIN}`,
       'SELECT storage_id FROM public.media_files UNION ALL SELECT avatar_storage_id FROM public.media_files;',
+      // The people's crops (0034), only when the backup's schema has them: a 0.3.0 archive is schema 24, and SQL that names a
+      // missing table fails. \gexec runs the query the first one prints, and does nothing for a NULL.
+      "SELECT CASE WHEN pg_catalog.to_regclass('public.person_avatars') IS NOT NULL THEN 'SELECT storage_id FROM public.person_avatars' END \\gexec",
       `\\echo ${IDS_END}`,
     );
   }
@@ -413,16 +417,7 @@ async function preflight(
   // (about the size of its dump, plus its photos) that is unpacked while the restore runs: twice the database, plus both sets of
   // photos. The files folder holds the backup's photos once (staged beside the current ones, then swapped in) and a tenth more.
   const present = await sql<{ n: string | null }>`select to_regclass('public.media_files')::text as n`.execute(conn);
-  const currentPhotos =
-    present.rows[0]?.n == null
-      ? 0
-      : Number(
-          (
-            await sql<{
-              n: string;
-            }>`select coalesce(sum(size + avatar_size), 0)::text as n from public.media_files`.execute(conn)
-          ).rows[0]?.n ?? 0,
-        );
+  const currentPhotos = present.rows[0]?.n == null ? 0 : await storedFilesBytes(conn);
   const backupPhotos = manifest.files.included ? manifest.files.bytes : 0;
   const filesDir = config.files.dir;
   const filesNeed = manifest.files.included ? Math.ceil(backupPhotos * 1.1) : 0;

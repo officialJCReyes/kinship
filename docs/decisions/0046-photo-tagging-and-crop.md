@@ -1,13 +1,13 @@
 # 0046. Photos: tag a person in any family photo, and a per-person crop
 
-- Status: **Accepted; 58a built** (JC, step 58: phase 1 report and the answer "go with all recommendations"). 58a is tagging and
-  choosing any family photo as a profile photo, with no migration. 58b (migration 0034, the per-person crop and avatar) and
-  58c (the crop dialog) add their sections here when they are built.
+- Status: **Accepted; 58a and 58b built** (JC, step 58: phase 1 report and the answer "go with all recommendations"). 58a is
+  tagging and choosing any family photo as a profile photo, with no migration. 58b is migration 0034, the per-person crop and its
+  picture, and the API. 58c (the crop dialog) adds its section here when it is built.
 - Date: 2026-12-14
 - Amends: [0034 Photos](0034-photos-and-media.md) (who a photo shows, and which photos can be a profile photo)
 - Design: `design/kinship-backlog-and-rc-findings.md` (items 3b and 5, "Non-destructive crop"), `design/kinship-0.4.0-plan-and-status.md`
   (decisions 5 and 6). Where this ADR and those differ, this ADR records what was built and why.
-- Migration: none for 58a; 0034 in 58b.
+- Migration: none for 58a; 0034 (`person_avatars`) in 58b.
 
 ## Context
 
@@ -50,7 +50,47 @@ an upload links a photo to a person. So picking any family photo needs a way to 
   in tags them, then sets it. The item is greyed out only while the whole family has no photo.
 - 58c adds: any new profile photo opens the crop dialog with the automatic crop filled in.
 
+### The per-person crop (58b, migration 0034)
+- **The crop is the person's, never the photo's** (decision 5, "non-destructive"). A separate table, `person_avatars`
+  (question 1), holds at most one row per person: the square `x`, `y`, `size` in pixels of the photo's **full-size variant**
+  (at most 2400 px, the photo's `width` and `height`), and a **192 px picture cut from it, a file of its own**: encrypted with
+  the current key like every other file (ADR 0033), named by `storage_id`, with its `bytes` and `key_id`. The photo, its own
+  avatar and the Media grid thumbnail never change, and one person's crop changes nobody else's picture. **No row is the
+  automatic crop**: the photo's own avatar, made at upload, is shown, as before 0.4.0.
+- **Each saved crop is a new row with a new `id`**, and that id is the picture's address (`GET /api/avatars/:id`). So the
+  picture can be cached for a year like a photo's, and a new crop is never hidden behind an old cached one.
+- **A crop belongs to that photo of that person, and the database keeps it so.** A composite foreign key to `media_people`
+  drops it when the person is untagged or the photo is deleted; a trigger on `people` (SECURITY DEFINER, since the change can
+  come from those cascades) drops it when the profile photo changes or is removed. Setting the same photo again keeps it. The
+  row-level security INSERT policy refuses a crop of anything but the person's **current** profile photo, or a square that does
+  not fit inside it. The app role may read, insert and delete, never update (a new crop is a new row).
+- **Who:** read, every signed-in account (as photos, ADR 0034); save and reset, `canEditPerson` (the rule for setting a profile
+  photo). No extra rule for minors (question 6).
+- **The API:**
+  - `GET /api/people/:id/avatar-crop` answers the saved crop, or the automatic one (`automatic: true`): sharp's `attention`
+    strategy (the one the upload's avatar used) run on the full-size variant with a square as big as its short side, read back
+    from the offsets sharp reports. 404 `photo_not_found` without a profile photo.
+  - `PUT` `{mediaId, x, y, size}` saves one: whole pixels, inside the photo, at least **96 px** (question 2), or the short side
+    when the photo is smaller. 400 `invalid_crop` otherwise; **409 `photo_changed`** when `mediaId` is not the profile photo
+    any more (checked before the work, and again with the person's row locked before the save). The picture is cut in the same
+    one-at-a-time queue as uploads, written before the commit (a rollback leaves only an orphan) and the last crop's file is
+    removed after it.
+  - `DELETE` goes back to automatic (204, also when it already was).
+  - `GET /api/avatars/:id` serves the picture with the photos' headers and in their rate-limit bucket.
+  - **Every person the API sends carries `avatarId`** (people, the tree, the relationship answer, a photo's people), read with
+    the person in the same query. `null` means "show `/api/media/:photoMediaId/avatar`", as today.
+- **Files:** deleting a photo removes its crops' files with its own; deleting a person removes their crop's file. A crop dropped
+  by the trigger or by untagging leaves its file to the hourly sweeper: `kinship_media_storage_ids()` and
+  `kinship_media_key_ids()` now name the crop files and their keys, so the sweeper keeps a live crop and the start-up key check
+  sees its key.
+- **Backups and restore:** a backup with files carries the crop files and counts them in the manifest; the test of a backup
+  checks they are covered. An archive from before 0034 (0.3.0 is schema 24) has no `person_avatars` table until its newer
+  migrations run, and SQL that names a missing table fails, so every query of the crops in backup, test and restore asks
+  `to_regclass('public.person_avatars')` first (the restore's files check, inside psql, with `\gexec`).
+
 ## Consequences
 - Several people per photo now happens through the screens; the tables always allowed it (0021).
 - The tag and the profile photo are two requests from the browser. If the second fails, the person stays tagged, which is true
   and harmless; the error is shown and the choice can be repeated.
+- The web interface does not use `avatarId` yet: 58c shows the saved crop wherever a person's picture is drawn, with the crop
+  dialog.

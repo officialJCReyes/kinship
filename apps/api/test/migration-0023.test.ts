@@ -79,6 +79,8 @@ describe('migration 0023 drops people.search_name', () => {
 
     expect(await hasSearchName(test.owner)).toBe(false);
     expect(await rows()).toEqual(before);
+    // The search below is today's code, which reads newer tables too (0034's crops): bring the schema up to date first.
+    await runMigrations(test.owner, { dir: realMigrationsDir, appRole: test.config.appUser });
     // Accent- and case-insensitive, every word must match, the married surname counts.
     expect(await search(test, family.account.member.id, 'rosa hale')).toEqual(['Rosá']);
     expect(await search(test, family.account.member.id, 'ROSÁ mendez')).toEqual(['Rosá']);

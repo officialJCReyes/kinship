@@ -30,6 +30,14 @@ The new one (or copy the new `compose.yml` from the release, if you have not cha
 
 **Why:** the old check ran `pg_isready` through a shell. On a slow or busy machine (a Raspberry Pi, a NAS) a check can run out of time; Docker then stops the shell, the `pg_isready` it started is left behind, and when that ends Postgres takes it for a crashed part of itself: it **ends every open connection and restarts** (the database log says `untracked child process ... exited with exit code 2`). Requests in progress fail, and nothing is lost. The new check runs `pg_isready` directly and lets it give up after 3 seconds, before Docker would stop it. Make the change when you change `KINSHIP_VERSION`; `docker compose pull && docker compose up -d` picks up both. A `compose.override.yml` or your own compose file with a `pg_isready` healthcheck needs the same change.
 
+### A person's own crop of their profile photo: migration 0034 (nothing to do)
+
+0.4.0 lets anyone who may change a person choose the square of their profile photo that makes their round picture (step 58). Migration 0034 only adds: one table (`person_avatars`: each person's crop, at most one, and the small encrypted picture cut from it) and a trigger that drops a crop when its profile photo changes or is removed. Two database functions now name the crop pictures too (the files in use, and the keys they were sealed with). Nothing existing changes, and **no photo is changed**: a crop is a separate small file, so the photo, its Media thumbnail and everyone else's picture stay as they are.
+
+- **Until someone saves a crop, every profile photo shows as before** (the automatic crop made at upload).
+- **Backups with files carry the crop pictures**, counted with the photos. **Restoring a backup from before 0.4.0** works as before and leaves every profile photo on its automatic crop.
+- **To go back to 0.3.0**, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0034.tar.enc` from 0.3.0). 0.3.0 ignores the table, so its photos show with the automatic crop.
+
 ### The bell: migration 0033 (nothing to do)
 
 0.4.0 adds a bell in the header (step 57). Migration 0033 only adds: one table (`notifications`: who is told about what, ids and dates only), six empty columns on `users` (each person's own notification choices; empty means "follow the install default") and database functions. Nothing existing changes and nothing needs setting up.
@@ -40,7 +48,7 @@ The new one (or copy the new `compose.yml` from the release, if you have not cha
 - **Turning birthday email on by default sends to every account's sign-in address**; check the addresses under Admin → Users first, since the emails name relatives.
 - **The update notice also appears in the SuperAdmin's bell** (never by email). Dismissing it in the bell or in the banner is the same: it stays gone until a newer version is offered.
 - **Restoring a backup from before 0.4.0** leaves the bell empty; nothing is lost.
-- **To go back to 0.3.0**, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0033.tar.enc` from 0.3.0).
+- **To go back to 0.3.0**, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0034.tar.enc` from 0.3.0).
 
 ### Single sign-on, optional (migrations 0031 and 0032)
 
@@ -50,7 +58,7 @@ The new one (or copy the new `compose.yml` from the release, if you have not cha
 - **With group roles** (any `OIDC_GROUP_*` line set), the provider's groups set the role of every account linked to it, at each sign-in; read "Group roles" in INSTALL.md first. Without those lines, roles stay managed in KinShip.
 - **Restoring a backup from before 0.4.0** brings back no provider links; each person is linked again by verified email at their first sign-in through the provider.
 
-Migration 0031 only adds: two tables (`user_identities`, a person's link to the provider, and `account_events`, what the provider changed, kept a year), how each session was signed in (`sessions.auth_method`; every session at the upgrade is a password one), and database functions. One column becomes optional: `users.password_hash`, since an account made through the provider has no KinShip password. No row changes. Two internal functions change: a session that is already signed in can no longer start setting up an authenticator without a code (only **My settings → Set up a new authenticator** can, which asks for one), and the sessions of a new SuperAdmin made through the provider are not sent to the code step. Migration 0032 only adds database functions (for Admin → Users and the provider's change list) and changes one: with group roles on, an admin cannot change the role of an account the provider's groups set. Without group roles it works exactly as before. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0033.tar.enc` from 0.3.0).
+Migration 0031 only adds: two tables (`user_identities`, a person's link to the provider, and `account_events`, what the provider changed, kept a year), how each session was signed in (`sessions.auth_method`; every session at the upgrade is a password one), and database functions. One column becomes optional: `users.password_hash`, since an account made through the provider has no KinShip password. No row changes. Two internal functions change: a session that is already signed in can no longer start setting up an authenticator without a code (only **My settings → Set up a new authenticator** can, which asks for one), and the sessions of a new SuperAdmin made through the provider are not sent to the code step. Migration 0032 only adds database functions (for Admin → Users and the provider's change list) and changes one: with group roles on, an admin cannot change the role of an account the provider's groups set. Without group roles it works exactly as before. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0034.tar.enc` from 0.3.0).
 
 ### Two-step sign-in for every SuperAdmin: set it up straight after upgrading (migrations 0029 and 0030)
 
@@ -107,7 +115,7 @@ An empty result means nothing was kept aside. For each row that is there, open t
 docker compose exec db psql -U kinship -d kinship -c "DELETE FROM people_surname_particle_leftover WHERE person_id = '<id>';"
 ```
 
-The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0033.tar.enc` from 0.3.0); it still holds both columns.
+The empty table stays and does no harm. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0034.tar.enc` from 0.3.0); it still holds both columns.
 
 ## 0.3.0
 

@@ -14,6 +14,7 @@ import { readMigrationFiles } from '../migrations/files.js';
 import { BACKUP_LOCK_KEY, openArchive, readFilesIndex } from './archive.js';
 import type { BackupContext, OpenArchive } from './archive.js';
 import { BackupError } from './errors.js';
+import { storedFileNames } from './files.js';
 import { fingerprint, fingerprintDifferences, tableStats } from './inspect.js';
 import { applyArchive } from './restore.js';
 import { clean } from './tools.js';
@@ -101,10 +102,10 @@ async function verifyFiles(ctx: BackupContext, archive: OpenArchive, temp: Untyp
       : {}),
   });
   if (temp) {
-    const rows = await sql<{ id: string }>`
-      select storage_id as id from media_files union all select avatar_storage_id from media_files`.execute(temp);
+    // The crops (0034) only when the restored schema has them (an older archive does not).
+    const rows = await storedFileNames(temp);
     const gone = new Set(index.missing);
-    const uncovered = rows.rows.filter((r) => !named.has(r.id) && !gone.has(r.id)).length;
+    const uncovered = rows.filter((id) => !named.has(id) && !gone.has(id)).length;
     checks.push({
       name: 'Every photo in the database is in the backup',
       ok: uncovered === 0 && index.missing.length === 0,

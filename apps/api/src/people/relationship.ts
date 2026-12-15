@@ -15,7 +15,7 @@ import type {
 } from '@kinship/shared';
 import type { Transaction } from 'kysely';
 import type { Database } from '../db.js';
-import { PERSON_COLUMNS, toPerson } from './store.js';
+import { PERSON_SELECT, toPerson } from './store.js';
 
 type Trx = Transaction<Database>;
 
@@ -62,6 +62,7 @@ export const toRelPerson = (row: Parameters<typeof toPerson>[0]): RelPerson => {
     death: person.death,
     isPlaceholder: person.isPlaceholder,
     photoMediaId: person.photoMediaId,
+    avatarId: person.avatarId,
   };
 };
 
@@ -111,7 +112,7 @@ export async function relationshipBetween(
   // placeholders: included (an unknown parent may be named in the ancestors and the line)
   const rows = await trx
     .selectFrom('people')
-    .select(PERSON_COLUMNS)
+    .select(PERSON_SELECT)
     .where('id', 'in', [...named])
     .execute();
   const people: Record<string, RelPerson> = {};

@@ -48,7 +48,17 @@ export const PERSON_COLUMNS = [
   'created_at',
   'updated_at',
 ] as const;
-export type PersonRow = Pick<Selectable<Database['people']>, (typeof PERSON_COLUMNS)[number]>;
+/**
+ * The person's saved crop of their profile photo (0034, ADR 0046), read with every person: its id is the address of the picture.
+ * null when there is none (the automatic crop). Under row-level security like the rest of the read.
+ */
+export const avatarIdOf = (personId: 'people.id' | 'p.id' | 'c.id') =>
+  sql<string | null>`(select a.id from person_avatars a where a.person_id = ${sql.ref(personId)})`.as('avatar_id');
+/** What every read of a person from `people` selects (or returns): the columns, and the saved crop's id. */
+export const PERSON_SELECT = [...PERSON_COLUMNS, avatarIdOf('people.id')] as const;
+export type PersonRow = Pick<Selectable<Database['people']>, (typeof PERSON_COLUMNS)[number]> & {
+  avatar_id: string | null;
+};
 
 export const UNION_COLUMNS = [
   'id',
@@ -81,6 +91,7 @@ export function toPerson(row: PersonRow): Person {
     death: toPartialDate(row.death_date, row.death_precision),
     isPlaceholder: row.is_placeholder,
     photoMediaId: row.photo_media_id,
+    avatarId: row.avatar_id,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -109,7 +120,7 @@ export function toUnion(row: UnionRow): Union {
  * direct read says so with a `// placeholders: included` comment (a test enforces this).
  */
 export function realPeople(trx: Trx) {
-  return trx.selectFrom('people').select(PERSON_COLUMNS).where('is_placeholder', '=', false);
+  return trx.selectFrom('people').select(PERSON_SELECT).where('is_placeholder', '=', false);
 }
 
 /** How many real people (placeholders left out) the signed-in viewer can see: one count, under row-level security. */
@@ -124,7 +135,7 @@ export async function countPeople(trx: Trx): Promise<number> {
 
 export function getPerson(trx: Trx, id: string): Promise<PersonRow | undefined> {
   // placeholders: included (one person by id)
-  return trx.selectFrom('people').select(PERSON_COLUMNS).where('id', '=', id).executeTakeFirst();
+  return trx.selectFrom('people').select(PERSON_SELECT).where('id', '=', id).executeTakeFirst();
 }
 
 export interface PersonValues {
@@ -151,7 +162,7 @@ export async function insertPerson(trx: Trx, createdBy: string, values: PersonVa
   return trx
     .insertInto('people')
     .values({ ...values, created_by: createdBy })
-    .returning(PERSON_COLUMNS)
+    .returning(PERSON_SELECT)
     .executeTakeFirstOrThrow();
 }
 
@@ -160,7 +171,7 @@ export async function updatePerson(
   id: string,
   values: Partial<PersonValues>,
 ): Promise<PersonRow | undefined> {
-  return trx.updateTable('people').set(values).where('id', '=', id).returning(PERSON_COLUMNS).executeTakeFirst();
+  return trx.updateTable('people').set(values).where('id', '=', id).returning(PERSON_SELECT).executeTakeFirst();
 }
 
 export interface PeopleQuery {
@@ -568,7 +579,7 @@ export async function loadTree(trx: Trx, q: TreeQuery): Promise<TreeResponse> {
   // placeholders: included (they are drawn on the chart)
   const people = await trx
     .selectFrom('people')
-    .select(PERSON_COLUMNS)
+    .select(PERSON_SELECT)
     .where('id', 'in', ids)
     .orderBy('surname')
     .orderBy('given_name')
@@ -737,7 +748,7 @@ export async function labelsOfPerson(trx: Trx, personId: string): Promise<Person
   const others = new Map<string, Person>();
   if (otherIds.length > 0) {
     // placeholders: included (a label's other end, by id)
-    const found = await trx.selectFrom('people').select(PERSON_COLUMNS).where('id', 'in', otherIds).execute();
+    const found = await trx.selectFrom('people').select(PERSON_SELECT).where('id', 'in', otherIds).execute();
     for (const row of found) others.set(row.id, toPerson(row));
   }
   return rows.flatMap((row) => {
@@ -808,7 +819,7 @@ export async function partnerChildrenOf(
   const ids = [...new Set(found.rows.flatMap((r) => [r.child_id, ...(r.other_id ? [r.other_id] : [])]))];
   // placeholders: included (children of a partner, by id)
   const people = new Map(
-    (await trx.selectFrom('people').select(PERSON_COLUMNS).where('id', 'in', ids).execute()).map((row) => [
+    (await trx.selectFrom('people').select(PERSON_SELECT).where('id', 'in', ids).execute()).map((row) => [
       row.id,
       toPerson(row),
     ]),
@@ -837,7 +848,7 @@ export async function insertPlaceholder(trx: Trx, createdBy: string, gender: 'ma
   return trx
     .insertInto('people')
     .values({ given_name: '', surname: '', gender, is_placeholder: true, created_by: createdBy })
-    .returning(PERSON_COLUMNS)
+    .returning(PERSON_SELECT)
     .executeTakeFirstOrThrow();
 }
 
