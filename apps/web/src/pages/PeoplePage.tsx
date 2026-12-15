@@ -48,7 +48,12 @@ export function PeoplePage() {
           {items.map((person) => (
             <li key={person.id}>
               <span className="person-cell">
-                <Avatar photoMediaId={person.photoMediaId} initials={initials(person)} size="sm" />
+                <Avatar
+                  photoMediaId={person.photoMediaId}
+                  avatarId={person.avatarId}
+                  initials={initials(person)}
+                  size="sm"
+                />
                 <Link to={`/people/${person.id}`}>{displayName(person)}</Link>
               </span>
               <span className="muted">{lifespan(person)}</span>

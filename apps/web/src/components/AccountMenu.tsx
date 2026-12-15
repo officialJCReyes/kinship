@@ -90,6 +90,7 @@ export function AccountMenu({ user }: { user: AuthUser }) {
       >
         <Avatar
           photoMediaId={person.data?.person.photoMediaId ?? null}
+          avatarId={person.data?.person.avatarId ?? null}
           initials={initialsOf(user.displayName)}
           size="sm"
           className="ava-pill"

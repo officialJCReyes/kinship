@@ -5,6 +5,8 @@
 // the photos that already show this person, or of every family photo: picking one they are not in yet tags them first, step 58a). Used wherever a large avatar is shown for a person who can be edited: the
 // profile header and the tree's person panel. The Photos card keeps its own Upload, and the viewer keeps "Set as profile photo".
 // "Remove profile photo" (backlog 8) only unsets the profile photo: the picture stays in the person's photos and on Media.
+// "Adjust crop" and "Use the automatic crop" (step 58c) open the crop dialog or drop the saved crop; any new profile photo opens
+// the crop dialog by itself, with the automatic crop filled in.
 import type { MediaListItem, Person } from '@kinship/shared';
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -18,6 +20,7 @@ import { t } from '../i18n.js';
 import { displayName } from '../lib/names.js';
 import { photoErrorMessage, photoUrl } from '../lib/photos.js';
 import { useNotices } from '../notices.js';
+import { useOpenCrop, useResetCrop } from './crop.js';
 import { PhotoError, TakenOnDialog, useFilePicker, usePhotoUpload } from './photos.js';
 import { peopleKey, useRefreshPeople } from './queries.js';
 
@@ -58,6 +61,9 @@ export function ProfilePhotoControl({ person, canEdit }: { person: Person; canEd
   const photos = usePersonMedia(person.id, opened || choosing);
   const family = useFamilyMedia(opened || choosing);
   const upload = usePhotoUpload(person, { asProfile: true });
+  const openCrop = useOpenCrop();
+  const name = displayName(person);
+  const resetCrop = useResetCrop(person.id, name);
   const label = t(person.photoMediaId ? 'photo.avatar.change' : 'photo.avatar.add');
   const picker = useFilePicker(label, upload.pick);
   if (!canEdit || person.isPlaceholder) return null;
@@ -91,14 +97,40 @@ export function ProfilePhotoControl({ person, canEdit }: { person: Person; canEd
               disabledReason: chooseReason,
             },
             ...(person.photoMediaId
-              ? [{ key: 'remove', label: t('photo.menu.removeProfile'), onSelect: () => setRemoving(true) }]
+              ? [
+                  {
+                    key: 'crop',
+                    label: t('photo.menu.adjustCrop'),
+                    onSelect: () => openCrop({ personId: person.id, name }),
+                  },
+                  ...(person.avatarId
+                    ? [
+                        {
+                          key: 'reset-crop',
+                          label: t('photo.menu.resetCrop'),
+                          onSelect: resetCrop.run,
+                          disabledReason: resetCrop.pending ? t('common.saving') : undefined,
+                        },
+                      ]
+                    : []),
+                  { key: 'remove', label: t('photo.menu.removeProfile'), onSelect: () => setRemoving(true) },
+                ]
               : []),
           ]}
         />
         {picker.input}
       </span>
       <PhotoError message={upload.problem} />
-      {upload.uploaded ? <TakenOnDialog uploaded={upload.uploaded} onClose={upload.clearUploaded} /> : null}
+      {upload.uploaded ? (
+        <TakenOnDialog
+          uploaded={upload.uploaded}
+          onClose={() => {
+            upload.clearUploaded();
+            // A new profile photo: its crop next, with the automatic one filled in (step 58c).
+            openCrop({ personId: person.id, name, fresh: true });
+          }}
+        />
+      ) : null}
       {choosing ? (
         <ChoosePhotoDialog person={person} photos={photos} family={family} onClose={() => setChoosing(false)} />
       ) : null}
@@ -125,6 +157,7 @@ function ChoosePhotoDialog({
 }) {
   const refresh = useRefreshPeople();
   const { notify } = useNotices();
+  const openCrop = useOpenCrop();
   const name = displayName(person);
   const own: MediaListItem[] = photos.data?.pages.flatMap((page) => page.items) ?? [];
   const [view, setView] = useState<'own' | 'family'>(own.length > 0 ? 'own' : 'family');
@@ -146,6 +179,7 @@ function ChoosePhotoDialog({
         await refresh();
         notify('success', t('photo.notice.profileSet'));
         onClose();
+        openCrop({ personId: person.id, name, fresh: true });
       },
     });
   };

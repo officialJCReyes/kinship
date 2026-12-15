@@ -95,6 +95,8 @@ import type {
   MediaInfo,
   MediaPage,
   MediaTagRequest,
+  AvatarCrop,
+  AvatarCropRequest,
   MediaPatch,
   PersonPhotos,
   PhotoUploadResponse,
@@ -661,6 +663,28 @@ export async function tagPhoto(mediaId: string, personId: string): Promise<Media
   const reply = await send('POST', path, { personId } satisfies MediaTagRequest);
   if (!succeeded(reply)) fail(path, reply);
   return reply.body as MediaInfo;
+}
+
+/** A person's crop of their profile photo (step 58c): the saved one, or the automatic one. */
+export async function fetchAvatarCrop(personId: string, signal?: AbortSignal): Promise<AvatarCrop> {
+  const path = `/api/people/${encodeURIComponent(personId)}/avatar-crop`;
+  const reply = await send('GET', path, undefined, signal);
+  if (reply.status !== 200) fail(path, reply);
+  return reply.body as AvatarCrop;
+}
+
+export async function saveAvatarCrop(personId: string, crop: AvatarCropRequest): Promise<AvatarCrop> {
+  const path = `/api/people/${encodeURIComponent(personId)}/avatar-crop`;
+  const reply = await send('PUT', path, crop);
+  if (reply.status !== 200) fail(path, reply);
+  return reply.body as AvatarCrop;
+}
+
+/** Back to the automatic crop. */
+export async function resetAvatarCrop(personId: string): Promise<void> {
+  const path = `/api/people/${encodeURIComponent(personId)}/avatar-crop`;
+  const reply = await send('DELETE', path);
+  if (!succeeded(reply)) fail(path, reply);
 }
 
 export async function removePhotoFromPerson(personId: string, mediaId: string): Promise<void> {

@@ -9,7 +9,7 @@ import { initials } from '../tree/family.js';
 import { fitName, measureText } from '../tree/cardText.js';
 import { displayName } from '../lib/names.js';
 import { lifespan } from '../lib/people.js';
-import { photoUrl } from '../lib/photos.js';
+import { avatarUrl } from '../lib/photos.js';
 import { CARD_H, CARD_W, layoutPath } from './diagramLayout.js';
 import type { DiagramCard } from './diagramLayout.js';
 import { relationText } from './path.js';
@@ -26,7 +26,7 @@ function Card({ result, card }: { result: RelationshipResponse; card: DiagramCar
   const fit = fitName(name, CARD_W - 16, measureText, 2, 13);
   const left = card.x - CARD_W / 2;
   const avatarY = card.y + 24;
-  const photo = person.photoMediaId && !failed ? person.photoMediaId : null;
+  const photo = failed ? null : avatarUrl(person);
   const nameTop = card.y + 50;
   const body = (
     <>
@@ -41,7 +41,7 @@ function Card({ result, card }: { result: RelationshipResponse; card: DiagramCar
             <circle cx={card.x} cy={avatarY} r={17} />
           </clipPath>
           <image
-            href={photoUrl(photo, 'avatar')}
+            href={photo}
             x={card.x - 17}
             y={avatarY - 17}
             width={34}

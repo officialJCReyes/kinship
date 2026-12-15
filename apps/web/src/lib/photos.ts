@@ -14,6 +14,17 @@ export const PHOTO_ACCEPT = PHOTO_MIME_TYPES.join(',');
 export const photoUrl = (mediaId: string, variant: 'avatar' | 'full'): string =>
   `/api/media/${encodeURIComponent(mediaId)}/${variant}`;
 
+/**
+ * The round picture of a person: their own crop (step 58c) when they saved one, else their profile photo's own avatar. null without
+ * a profile photo.
+ */
+export const avatarUrl = (person: { photoMediaId: string | null; avatarId?: string | null }): string | null =>
+  person.avatarId
+    ? `/api/avatars/${encodeURIComponent(person.avatarId)}`
+    : person.photoMediaId
+      ? photoUrl(person.photoMediaId, 'avatar')
+      : null;
+
 /** A problem with a chosen file that can be seen without asking the server, or null. */
 export function checkPhotoFile(file: { type: string; size: number }): MessageKey | null {
   if (file.type && !(PHOTO_MIME_TYPES as readonly string[]).includes(file.type)) return 'photo.error.unsupported';
@@ -38,6 +49,10 @@ export function photoErrorMessage(error: unknown): string {
       return t('photo.error.notFound');
     case 'forbidden':
       return t('photo.error.notAllowed');
+    case 'invalid_crop':
+      return t('error.invalid_crop');
+    case 'photo_changed':
+      return t('error.photo_changed');
     case 'files_unavailable': {
       const reason = error.details.reason;
       return t(

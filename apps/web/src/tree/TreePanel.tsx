@@ -95,7 +95,13 @@ export function TreePanel({
           »
         </button>
         {person ? (
-          <Avatar photoMediaId={person.photoMediaId} initials={initials(person)} size="md" className="rail-avatar" />
+          <Avatar
+            photoMediaId={person.photoMediaId}
+            avatarId={person.avatarId}
+            initials={initials(person)}
+            size="md"
+            className="rail-avatar"
+          />
         ) : null}
       </aside>
     );
@@ -131,7 +137,12 @@ export function TreePanel({
           <div className="panel-id">
             {person.isPlaceholder ? null : (
               <div className="profile-avatar">
-                <Avatar photoMediaId={person.photoMediaId} initials={initials(person)} size="lg" />
+                <Avatar
+                  photoMediaId={person.photoMediaId}
+                  avatarId={person.avatarId}
+                  initials={initials(person)}
+                  size="lg"
+                />
                 <ProfilePhotoControl person={person} canEdit={d?.permissions.edit === true} />
               </div>
             )}

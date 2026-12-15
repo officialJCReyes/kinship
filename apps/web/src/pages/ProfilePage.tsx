@@ -186,6 +186,7 @@ function ProfileView({ detail, tree, me }: { detail: PersonDetail; tree: TreeRes
             <div className="profile-avatar">
               <Avatar
                 photoMediaId={person.photoMediaId}
+                avatarId={person.avatarId}
                 initials={person.isPlaceholder ? '?' : initials(person)}
                 size="lg"
               />
