@@ -12,8 +12,11 @@ import type {
   MediaPatch,
   MediaTagRequest,
   PersonPhotos,
+  PhotoLocationRequest,
+  PhotoLocationResponse,
   PhotoUploadResponse,
 } from '@kinship/shared';
+import { validLocation } from '@kinship/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Transaction } from 'kysely';
 import type { Database } from '../db.js';
@@ -41,6 +44,15 @@ import {
   unlinkMedia,
 } from '../media/store.js';
 import type { MediaRow } from '../media/store.js';
+import {
+  dropLocation,
+  locationRuleDay,
+  personAllowsLocation,
+  photoAllowsLocation,
+  readLocation,
+  removeLocation,
+  saveLocation,
+} from '../media/locations.js';
 
 type Trx = Transaction<Database>;
 
@@ -71,6 +83,9 @@ async function mayEdit(trx: Trx, actor: Actor, row: MediaRow, people: string[]):
   return false;
 }
 
+/** May see and remove the photo's location (ADR 0047): admins and the uploader, whatever the uploader's role is now. */
+const mayReadLocation = (actor: Actor, row: MediaRow): boolean => isAdmin(actor) || row.uploadedBy === actor.id;
+
 async function infoOf(trx: Trx, actor: Actor, row: MediaRow): Promise<MediaInfo> {
   const people = await mediaPeople(trx, row.id);
   return {
@@ -85,6 +100,7 @@ async function infoOf(trx: Trx, actor: Actor, row: MediaRow): Promise<MediaInfo>
     permissions: {
       edit: await mayEdit(trx, actor, row, people),
       delete: isAdmin(actor) || (actor.role === 'member' && row.uploadedBy === actor.id),
+      location: mayReadLocation(actor, row),
     },
   };
 }
@@ -200,11 +216,13 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
       const { id } = request.params as { id: string };
       if (!isUuid(id)) throw notFound('person_not_found');
       const store = await ready(true);
-      // Who may do this is settled before any CPU is spent on the picture.
-      await withActor(request, async (trx, actor) => {
+      // Who may do this is settled before any CPU is spent on the picture. So is whether its location may be offered: never for
+      // a photo of a living person who may be under 18 (ADR 0047).
+      const locationAllowed = await withActor(request, async (trx, actor) => {
         const person = await getPerson(trx, id);
         if (!person) throw notFound('person_not_found');
         if (!(await canEditPerson(trx, actor, person))) throw forbidden();
+        return personAllowsLocation(trx, id, await locationRuleDay(trx));
       });
       const body = request.body;
       const processed = await processImage(Buffer.isBuffer(body) ? body : Buffer.alloc(0));
@@ -234,7 +252,15 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
           return infoOf(trx, actor, row);
         });
         void reply.code(201);
-        return { photo: result, suggestedTakenOn: processed.suggestedTakenOn };
+        // The position is a suggestion for the uploader only: nothing is saved until they say so. For a possible child it never
+        // leaves the server; the form is told only that there was one, so it can say why it is not offered.
+        const found = processed.suggestedLocation;
+        return {
+          photo: result,
+          suggestedTakenOn: processed.suggestedTakenOn,
+          suggestedLocation: locationAllowed ? found : null,
+          locationWithheld: !locationAllowed && found !== null,
+        };
       } catch (error) {
         // The row did not commit: the files are nobody's. (If this fails too, the sweeper removes them within the hour.)
         for (const storageId of written) {
@@ -297,7 +323,12 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
         if (!person || person.is_placeholder) throw notFound('person_not_found');
         if (!(await canEditPerson(trx, actor, person))) throw forbidden();
         const before = await mediaPeople(trx, id);
-        if (!before.includes(personId)) await linkMedia(trx, id, personId);
+        if (!before.includes(personId)) {
+          await linkMedia(trx, id, personId);
+          // A photo that now shows someone who may be under 18 loses its location, in the same transaction (ADR 0047). The one
+          // tagging may not see it, so the database function does it for anyone who may tag.
+          if (!(await personAllowsLocation(trx, personId, await locationRuleDay(trx)))) await dropLocation(trx, id);
+        }
         return { info: await infoOf(trx, actor, row), added: !before.includes(personId) };
       });
       void reply.code(added ? 201 : 200);
@@ -332,6 +363,76 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
         if (!row) throw notFound('photo_not_found');
         return infoOf(trx, actor, row);
       });
+    },
+  );
+
+  // --- a photo's location (step 59, ADR 0047) ---------------------------------
+  // Kept only when the uploader says so: from the picture's GPS at upload, or typed in later (a scanned photo has none). Seen and
+  // removed by the uploader and admins (row-level security reads the same rule), kept or changed by the uploader only. Never in a
+  // photo's info or a list. Never kept or shown while the photo shows a living person who may be under 18: such a location is
+  // hidden (null) until the person's facts allow it again, and cannot be saved.
+  app.get(
+    '/api/media/:id/location',
+    { config: editLimit, schema: { params: uuidParams('id') } },
+    async (request): Promise<PhotoLocationResponse> => {
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) throw notFound('photo_not_found');
+      return withActor(request, async (trx, actor) => {
+        const row = await getMedia(trx, id);
+        if (!row) throw notFound('photo_not_found');
+        if (!mayReadLocation(actor, row)) throw forbidden();
+        const location = await readLocation(trx, id);
+        if (!location || !(await photoAllowsLocation(trx, id, await locationRuleDay(trx)))) return { location: null };
+        return { location };
+      });
+    },
+  );
+
+  app.put(
+    '/api/media/:id/location',
+    {
+      config: editLimit,
+      schema: {
+        params: uuidParams('id'),
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['latitude', 'longitude', 'exact'],
+          properties: { latitude: { type: 'number' }, longitude: { type: 'number' }, exact: { type: 'boolean' } },
+        },
+      },
+    },
+    async (request): Promise<PhotoLocationResponse> => {
+      const { id } = request.params as { id: string };
+      const { latitude, longitude, exact } = request.body as PhotoLocationRequest;
+      if (!isUuid(id)) throw notFound('photo_not_found');
+      if (!validLocation({ latitude, longitude })) throw badRequest('invalid_location');
+      return withActor(request, async (trx, actor) => {
+        const row = await getMedia(trx, id);
+        if (!row) throw notFound('photo_not_found');
+        // The uploader's, as a Member or admin (a User cannot upload). An admin may remove it, never set it.
+        if (row.uploadedBy !== actor.id || (!isAdmin(actor) && actor.role !== 'member')) throw forbidden();
+        if (!(await photoAllowsLocation(trx, id, await locationRuleDay(trx)))) throw conflict('location_not_allowed');
+        // Rounded before it is written unless exact; the database refuses an unrounded value too (0035).
+        if (!(await saveLocation(trx, id, { latitude, longitude }, exact))) throw forbidden();
+        return { location: await readLocation(trx, id) };
+      });
+    },
+  );
+
+  app.delete(
+    '/api/media/:id/location',
+    { config: editLimit, schema: { params: uuidParams('id') } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) throw notFound('photo_not_found');
+      await withActor(request, async (trx, actor) => {
+        const row = await getMedia(trx, id);
+        if (!row) throw notFound('photo_not_found');
+        if (!mayReadLocation(actor, row)) throw forbidden();
+        await removeLocation(trx, id);
+      });
+      return reply.code(204).send();
     },
   );
 

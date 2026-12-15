@@ -172,6 +172,15 @@ export interface Database {
     key_id: string;
     created_at: ColumnType<Date, never, never>;
   };
+  /** A photo's location (0035), kept only when its uploader says so; read by the uploader and admins only. Numerics come as text. */
+  media_locations: {
+    media_id: string;
+    latitude: ColumnType<string, number, number>;
+    longitude: ColumnType<string, number, number>;
+    exact: boolean;
+    created_at: ColumnType<Date, never, never>;
+    updated_at: ColumnType<Date, never, Date>;
+  };
   unions: {
     id: Generated<string>;
     partner_a_id: string;

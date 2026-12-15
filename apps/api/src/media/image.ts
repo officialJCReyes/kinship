@@ -4,14 +4,15 @@
 //   * The type is decided by the first bytes (JPEG, PNG, WebP), never by the name or the content type.
 //   * The picture is decoded once with a pixel limit (50 megapixels) and turned upright by its EXIF orientation.
 //   * Both variants are encoded from the decoded pixels, so no metadata survives: no GPS, no camera, no software, no thumbnail.
-//     The only thing read from the original's EXIF is the calendar date (exif.ts), before it is dropped.
+//     The only things read from the original's EXIF are the calendar date and the GPS position (exif.ts), before it is dropped;
+//     both are suggestions for the uploader, never written into a stored file.
 //   * One picture at a time (a 50 megapixel picture needs about 150 MB while it is decoded).
 import sharp from 'sharp';
 import type { Sharp } from 'sharp';
 import { PHOTO_LIMITS } from '@kinship/shared';
-import type { PhotoMime } from '@kinship/shared';
+import type { LatLng, PhotoMime } from '@kinship/shared';
 import { ApiError } from '../errors.js';
-import { exifTakenOn } from './exif.js';
+import { exifLocation, exifTakenOn } from './exif.js';
 
 export interface ProcessedImage {
   mime: PhotoMime;
@@ -23,6 +24,8 @@ export interface ProcessedImage {
   avatar: Buffer;
   /** From EXIF DateTimeOriginal, else CreateDate: YYYY-MM-DD, or null. */
   suggestedTakenOn: string | null;
+  /** From the EXIF GPS position, to 6 decimals, or null (ADR 0047). */
+  suggestedLocation: LatLng | null;
 }
 
 /** The type from the first bytes, or null. */
@@ -77,6 +80,7 @@ async function process(input: Buffer): Promise<ProcessedImage> {
     const meta = await source.metadata();
     // The date comes from the original, before anything is dropped.
     const suggestedTakenOn = exifTakenOn(meta.exif);
+    const suggestedLocation = exifLocation(meta.exif);
     const upright = source.rotate();
     const [full, avatar] = await Promise.all([
       encode(
@@ -100,6 +104,7 @@ async function process(input: Buffer): Promise<ProcessedImage> {
       height: full.info.height,
       avatar,
       suggestedTakenOn,
+      suggestedLocation,
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;

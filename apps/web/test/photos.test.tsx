@@ -24,7 +24,7 @@ const PHOTO = (id: string, extra: Partial<MediaInfo> = {}): MediaInfo => ({
   createdAt: '2026-01-01T00:00:00Z',
   uploadedBy: 'u-admin',
   people: ['ben'],
-  permissions: { edit: true, delete: true },
+  permissions: { edit: true, delete: true, location: false },
   ...extra,
 });
 
@@ -126,7 +126,7 @@ describe('the Photos card', () => {
   });
 
   it('someone who may not change the person sees the photos but no way to add one', async () => {
-    await profile({}, [PHOTO('a', { permissions: { edit: false, delete: false } })], READER);
+    await profile({}, [PHOTO('a', { permissions: { edit: false, delete: false, location: false } })], READER);
     await screen.findByRole('list', { name: 'Photos' });
     expect(screen.queryByRole('button', { name: 'Add photo' })).toBeNull();
     expect(document.querySelector('input[type=file]')).toBeNull();
@@ -268,7 +268,10 @@ describe('one photo', () => {
   });
 
   it('hides what the account may not do', async () => {
-    const { dialog } = await open([PHOTO('a', { permissions: { edit: false, delete: false } })], READER);
+    const { dialog } = await open(
+      [PHOTO('a', { permissions: { edit: false, delete: false, location: false } })],
+      READER,
+    );
     expect(within(dialog).queryByRole('button', { name: 'Delete photo' })).toBeNull();
     expect(within(dialog).queryByRole('button', { name: 'Change date' })).toBeNull();
     expect(within(dialog).queryByRole('button', { name: 'Set as profile photo' })).toBeNull();

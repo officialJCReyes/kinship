@@ -146,7 +146,7 @@ describe('an archive from before the crops', () => {
       expect(tested.ok).toBe(true);
       const report = await restoreBackup(newImage, made.path, hooks());
       expect(report.cancelled).toBe(false);
-      expect(report.migrationsApplied.at(-1)).toBe('0034_person_avatars');
+      expect(report.migrationsApplied).toContain('0034_person_avatars');
       expect(
         (await sql<{ n: number }>`select count(*)::integer as n from person_avatars`.execute(r.test.owner)).rows[0]!.n,
       ).toBe(0);
