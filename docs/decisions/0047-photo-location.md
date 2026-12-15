@@ -35,7 +35,7 @@ school. So it is kept only by choice, coarsely by default, shown to few, and nev
 - **Rounded to 2 decimals (about 1 km) unless `exact`**, by the API before it writes (half away from zero, in decimal, as Postgres
   rounds a numeric); `exact` keeps 6. **The unrounded value is never written otherwise**, and the database holds it so too: a CHECK
   refuses a row with `exact = false` and more than 2 decimals. Changing a location replaces it (back to rounded drops the exact one).
-- 400 `invalid_location` for a position off the map, not a number, or 0,0.
+- 400 `invalid_location` for a position off the map, not a number, 0,0, or one that rounds to 0,0.
 
 ### Seen by few
 - **The uploader and admins see and remove it** (decision 1); every other account is refused (403). The uploader keeps this after a
@@ -54,12 +54,24 @@ is the earliest calendar day anywhere on Earth (UTC-12) on the database's clock,
 the family lives, whatever the install's time zone. The dead always allow a location.
 - **At upload** the position is offered only when the person the photo is uploaded to allows it. Otherwise it never leaves the server,
   and the answer says only `locationWithheld: true`, so the form can say why (question 3).
+- **The answer to GET and PUT says `allowed`** (59b): false while the photo shows any possible child, so the viewer offers nothing.
 - **Keeping one** is refused (409 `location_not_allowed`) while the photo shows any possible child.
 - **Tagging a possible child** into a photo drops its location in the same transaction (question 4), also when the one tagging may
   not see it: the database function `kinship_drop_media_location()` (SECURITY DEFINER) does it for anyone who may change a person
   the photo shows, the same people who may tag.
 - **A later change to someone in the photo** (a birth date removed or made later, "deceased" unticked) **hides** the location
-  (`{location: null}`) until it allows it again (question 4). An edit somewhere else never deletes it.
+  (`{location: null, allowed: false}`) until it allows it again (question 4). An edit somewhere else never deletes it.
+
+### In the web interface (59b)
+- **After an upload** whose picture carries a position, the date step also asks **"Keep this photo's location"**, off until ticked.
+  Ticking it shows **"Exact place"** (also off) and the position exactly as it would be stored, in numbers: no map and no link to an
+  outside one. Someone living gets a one-line note that this records where they were. The buttons then say **Save** (the date and
+  the choice) and **Skip** (nothing). When the position was withheld, a line says it was not kept because the person may be under 18.
+- **The photo viewer** has a **Location** line for the uploader and admins. The uploader gets **Add location** or **Change
+  location**: latitude and longitude as decimal degrees (a pair copied from a map fills both), and "Exact place". Both get **Remove
+  location…**, which asks first. An admin sees no line on someone else's photo that has none, since they cannot add one.
+- **A photo of a possible child shows no line at all**, to anyone; a location stored earlier and hidden since is not mentioned.
+- The date and the location are two requests. If the second fails, the date is saved, the error is shown, and saving again repeats both.
 
 ### Backups and restore
 - The rows are in the encrypted database dump like every other table; the per-table counts and the fingerprint cover the new table

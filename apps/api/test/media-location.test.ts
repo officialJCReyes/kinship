@@ -104,11 +104,14 @@ describe('keeping it', () => {
     const id = (await upload('member', family.person.marcus)).photo['id'] as string;
     const rounded = await put('member', id, { ...EXIF_PLACE, exact: false });
     expect(rounded.status).toBe(200);
-    expect(rounded.body).toEqual({ location: { latitude: 40.45, longitude: -79.98, exact: false } });
+    expect(rounded.body).toEqual({
+      location: { latitude: 40.45, longitude: -79.98, exact: false },
+      allowed: true,
+    });
     expect(await stored(id)).toEqual({ latitude: '40.450000', longitude: '-79.980000', exact: false });
 
     const exact = await put('member', id, { ...EXIF_PLACE, exact: true });
-    expect(exact.body).toEqual({ location: { ...EXIF_PLACE, exact: true } });
+    expect(exact.body).toEqual({ location: { ...EXIF_PLACE, exact: true }, allowed: true });
     expect(await stored(id)).toEqual({ latitude: '40.446111', longitude: '-79.982222', exact: true });
 
     // Back to rounded: the exact value is gone from the database.
@@ -131,6 +134,8 @@ describe('keeping it', () => {
       { latitude: 90.01, longitude: 0, exact: false },
       { latitude: 0, longitude: -180.5, exact: true },
       { latitude: 0, longitude: 0, exact: true },
+      // Rounds to 0,0.
+      { latitude: 0.001, longitude: -0.002, exact: false },
     ]) {
       const response = await put('member', id, body);
       expect(response.status, JSON.stringify(body)).toBe(400);
@@ -160,11 +165,12 @@ const randomUuid = () => '0190d7a0-0000-7000-8000-' + randomBytes(6).toString('h
 describe('seeing and removing it', () => {
   it('the uploader and admins see it; others are refused; it is never in a photo list', async () => {
     const id = (await upload('member', family.person.marcus)).photo['id'] as string;
-    expect((await as('member', 'GET', `/api/media/${id}/location`)).body).toEqual({ location: null });
+    expect((await as('member', 'GET', `/api/media/${id}/location`)).body).toEqual({ location: null, allowed: true });
     await put('member', id, { ...EXIF_PLACE, exact: false });
     for (const who of ['member', 'superadmin', 'familyadmin'] as const)
       expect((await as(who, 'GET', `/api/media/${id}/location`)).body, who).toEqual({
         location: { latitude: 40.45, longitude: -79.98, exact: false },
+        allowed: true,
       });
     for (const who of ['unlinked', 'user'] as const)
       expect((await as(who, 'GET', `/api/media/${id}/location`)).status, who).toBe(403);
@@ -246,8 +252,11 @@ describe('children', () => {
     await put('member', id, { ...EXIF_PLACE, exact: false });
     await sql`update people set birth_date = null where id = ${family.person.marcus}`.execute(t.owner);
     try {
-      expect((await as('member', 'GET', `/api/media/${id}/location`)).body).toEqual({ location: null });
-      expect((await as('superadmin', 'GET', `/api/media/${id}/location`)).body).toEqual({ location: null });
+      expect((await as('member', 'GET', `/api/media/${id}/location`)).body).toEqual({ location: null, allowed: false });
+      expect((await as('superadmin', 'GET', `/api/media/${id}/location`)).body).toEqual({
+        location: null,
+        allowed: false,
+      });
       // Hidden, not lost.
       expect(await stored(id)).not.toBeNull();
       expect((await put('member', id, { ...EXIF_PLACE, exact: false })).status).toBe(409);
@@ -256,6 +265,7 @@ describe('children', () => {
     }
     expect((await as('member', 'GET', `/api/media/${id}/location`)).body).toEqual({
       location: { latitude: 40.45, longitude: -79.98, exact: false },
+      allowed: true,
     });
   });
 });

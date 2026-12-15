@@ -403,3 +403,91 @@ test('tag a person in any family photo, make it someone’s profile photo and cr
   expect(removed.status()).toBe(204);
   expect(photosOf(june.id)).toEqual([photoId]);
 });
+
+test('keep where a photo was taken, type one in for a scan, remove it; never for a child; at phone width (step 59)', async ({
+  adminPage: page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  const family = surname('Hale');
+  const vera = await createPerson(page.request, {
+    givenName: 'Vera',
+    surname: family,
+    gender: 'female',
+    birth: '1961',
+  });
+  made.push(vera.id);
+  const child = await createPerson(page.request, {
+    givenName: 'Pia',
+    surname: family,
+    gender: 'female',
+    birth: String(new Date().getFullYear() - 8),
+  });
+  made.push(child.id);
+  const fits = () =>
+    expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  const stored = () =>
+    dbExec(
+      `select l.latitude || ' ' || l.longitude || ' ' || l.exact from media_locations l
+         join media_people mp on mp.media_id = l.media_id where mp.person_id = '${vera.id}'`,
+    );
+  const gps = makePng({ tint: 120, gps: { north: [40, 26, 46], west: [79, 58, 56] } });
+  const added = page.getByRole('dialog', { name: 'Photo added' });
+
+  // Offered, off until ticked, and kept to about 1 km.
+  await page.goto(`/people/${vera.id}`);
+  await page.getByLabel(CHOOSE).setInputFiles({ name: 'trip.png', mimeType: 'image/png', buffer: gps });
+  const keep = added.getByLabel('Keep this photo’s location');
+  await expect(keep).not.toBeChecked();
+  expect(stored()).toBe('');
+  await keep.check();
+  await expect(added.getByLabel('Exact place')).not.toBeChecked();
+  await expect(added.getByText('Kept as 40.45, -79.98.')).toBeVisible();
+  await fits();
+  await added.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(added).toBeHidden();
+  expect(stored()).toBe('40.450000 -79.980000 false');
+
+  // The viewer shows it; removing asks first.
+  await page.getByRole('button', { name: 'Open photo 1 of 1' }).click();
+  const viewer = page.getByRole('dialog', { name: `Photo of Vera ${family}`, exact: true });
+  await expect(viewer.getByText('about 40.45, -79.98')).toBeVisible();
+  await fits();
+  await viewer.getByRole('button', { name: 'Remove location…' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Remove this photo’s location?' });
+  await confirm.getByRole('button', { name: 'Remove location' }).click();
+  await expect(viewer.getByRole('button', { name: 'Add location' })).toBeVisible();
+  expect(stored()).toBe('');
+
+  // Typed in, as for a scanned photo: both numbers pasted at once, the exact place this time.
+  await viewer.getByRole('button', { name: 'Add location' }).click();
+  await viewer.getByLabel('Latitude').fill('40.4461, -79.9822');
+  await expect(viewer.getByLabel('Longitude')).toHaveValue('-79.9822');
+  await viewer.getByLabel('Exact place').check();
+  await fits();
+  await viewer.getByRole('button', { name: 'Save location' }).click();
+  await expect(viewer.getByText('40.4461, -79.9822 (exact)')).toBeVisible();
+  expect(stored()).toBe('40.446100 -79.982200 true');
+
+  // Tagging a child drops it, and the viewer then offers none.
+  await viewer.getByRole('button', { name: 'Tag a person…' }).click();
+  const tagDialog = page.getByRole('dialog', { name: 'Tag a person in this photo' });
+  await tagDialog.getByRole('combobox', { name: 'Person' }).fill(`Pia ${family}`);
+  await tagDialog.getByRole('option', { name: new RegExp(`Pia ${family}`) }).click();
+  await tagDialog.getByRole('button', { name: 'Tag', exact: true }).click();
+  await expect(tagDialog).toBeHidden();
+  expect(stored()).toBe('');
+  const asked = page.waitForResponse((response) => response.url().endsWith('/location'));
+  await page.getByRole('button', { name: 'Open photo 1 of 1' }).click();
+  expect(await (await asked).json()).toEqual({ location: null, allowed: false });
+  await expect(viewer.getByText(/location/i)).toHaveCount(0);
+  await viewer.getByRole('button', { name: 'Done' }).click();
+
+  // A child's own photo: the position is never offered, and the dialog says why.
+  await page.goto(`/people/${child.id}`);
+  await page.getByLabel(CHOOSE).setInputFiles({ name: 'school.png', mimeType: 'image/png', buffer: gps });
+  await expect(added.getByText(`It was not kept because Pia ${family} may be under 18.`)).toBeVisible();
+  await expect(added.getByRole('checkbox')).toHaveCount(0);
+  await added.getByRole('button', { name: 'Leave it empty' }).click();
+  await expect(added).toBeHidden();
+});

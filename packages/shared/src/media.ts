@@ -138,9 +138,13 @@ export interface PhotoLocationRequest extends LatLng {
   exact: boolean;
 }
 
-/** GET and PUT /api/media/:id/location. null: none kept (or hidden, while the photo shows someone who may be under 18). */
+/**
+ * GET and PUT /api/media/:id/location. `allowed` false: the photo shows a living person who may be under 18, so it can have no
+ * location (one that is stored is hidden) and the viewer offers none. `location` null: none kept, or not allowed.
+ */
 export interface PhotoLocationResponse {
   location: PhotoLocation | null;
+  allowed: boolean;
 }
 
 /**

@@ -99,6 +99,8 @@ import type {
   AvatarCropRequest,
   MediaPatch,
   PersonPhotos,
+  PhotoLocationRequest,
+  PhotoLocationResponse,
   PhotoUploadResponse,
   UnionResponse,
 } from '@kinship/shared';
@@ -656,7 +658,31 @@ export async function deleteMedia(id: string): Promise<void> {
   if (!succeeded(reply)) fail(path, reply);
 }
 
-/** Takes the photo off one person (it stays for the others). */
+/** Where a photo was taken (step 59, ADR 0047): for its uploader and admins; 403 for anyone else. */
+export async function fetchPhotoLocation(mediaId: string, signal?: AbortSignal): Promise<PhotoLocationResponse> {
+  const path = `/api/media/${encodeURIComponent(mediaId)}/location`;
+  const reply = await send('GET', path, undefined, signal);
+  if (reply.status !== 200) fail(path, reply);
+  return reply.body as PhotoLocationResponse;
+}
+
+/** Keeps or changes it (the uploader). The API rounds it unless `exact`. */
+export async function savePhotoLocation(
+  mediaId: string,
+  request: PhotoLocationRequest,
+): Promise<PhotoLocationResponse> {
+  const path = `/api/media/${encodeURIComponent(mediaId)}/location`;
+  const reply = await send('PUT', path, request);
+  if (reply.status !== 200) fail(path, reply);
+  return reply.body as PhotoLocationResponse;
+}
+
+export async function removePhotoLocation(mediaId: string): Promise<void> {
+  const path = `/api/media/${encodeURIComponent(mediaId)}/location`;
+  const reply = await send('DELETE', path);
+  if (!succeeded(reply)) fail(path, reply);
+}
+
 /** Tags a person in any family photo (step 58a). Tagging someone already in it is not an error. */
 export async function tagPhoto(mediaId: string, personId: string): Promise<MediaInfo> {
   const path = `/api/media/${encodeURIComponent(mediaId)}/people`;
@@ -687,6 +713,7 @@ export async function resetAvatarCrop(personId: string): Promise<void> {
   if (!succeeded(reply)) fail(path, reply);
 }
 
+/** Takes the photo off one person (it stays for the others). */
 export async function removePhotoFromPerson(personId: string, mediaId: string): Promise<void> {
   const path = `/api/people/${encodeURIComponent(personId)}/photos/${encodeURIComponent(mediaId)}`;
   const reply = await send('DELETE', path);
