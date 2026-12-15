@@ -126,7 +126,13 @@ describe('the rules in 0035', () => {
       await sql`select set_config('kinship.user_id', ${id}, true)`.execute(trx);
       return fn(trx);
     });
-  const keep = (trx: QueryExecutorProvider, media: string, lat: number | string, lng: number | string, exact: boolean) =>
+  const keep = (
+    trx: QueryExecutorProvider,
+    media: string,
+    lat: number | string,
+    lng: number | string,
+    exact: boolean,
+  ) =>
     sql`insert into media_locations (media_id, latitude, longitude, exact) values (${media}, ${lat}, ${lng}, ${exact})`.execute(
       trx,
     );
