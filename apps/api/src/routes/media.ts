@@ -52,6 +52,7 @@ import {
   readLocation,
   removeLocation,
   saveLocation,
+  storedPosition,
 } from '../media/locations.js';
 
 type Trx = Transaction<Database>;
@@ -381,9 +382,8 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
         const row = await getMedia(trx, id);
         if (!row) throw notFound('photo_not_found');
         if (!mayReadLocation(actor, row)) throw forbidden();
-        const location = await readLocation(trx, id);
-        if (!location || !(await photoAllowsLocation(trx, id, await locationRuleDay(trx)))) return { location: null };
-        return { location };
+        const allowed = await photoAllowsLocation(trx, id, await locationRuleDay(trx));
+        return { location: allowed ? await readLocation(trx, id) : null, allowed };
       });
     },
   );
@@ -406,7 +406,9 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
       const { id } = request.params as { id: string };
       const { latitude, longitude, exact } = request.body as PhotoLocationRequest;
       if (!isUuid(id)) throw notFound('photo_not_found');
-      if (!validLocation({ latitude, longitude })) throw badRequest('invalid_location');
+      // Judged again as it would be stored: a place within about 500 m of 0,0 rounds to it, which the database refuses.
+      const place = { latitude, longitude };
+      if (!validLocation(place) || !validLocation(storedPosition(place, exact))) throw badRequest('invalid_location');
       return withActor(request, async (trx, actor) => {
         const row = await getMedia(trx, id);
         if (!row) throw notFound('photo_not_found');
@@ -415,7 +417,7 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
         if (!(await photoAllowsLocation(trx, id, await locationRuleDay(trx)))) throw conflict('location_not_allowed');
         // Rounded before it is written unless exact; the database refuses an unrounded value too (0035).
         if (!(await saveLocation(trx, id, { latitude, longitude }, exact))) throw forbidden();
-        return { location: await readLocation(trx, id) };
+        return { location: await readLocation(trx, id), allowed: true };
       });
     },
   );
