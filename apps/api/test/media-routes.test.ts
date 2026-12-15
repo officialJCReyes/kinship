@@ -243,7 +243,11 @@ describe('a person’s photos and the profile photo', () => {
     const asAdmin = await as('superadmin', 'GET', `/api/people/${family.person.tomas}/photos`);
     expect((asAdmin.body!['items'] as Json[]).map((p) => p['id'])).toEqual([second['id'], first['id']]);
     const asUser = await as('user', 'GET', `/api/people/${family.person.tomas}/photos`);
-    expect((asUser.body!['items'] as Json[])[0]!['permissions']).toEqual({ edit: false, delete: false });
+    expect((asUser.body!['items'] as Json[])[0]!['permissions']).toEqual({
+      edit: false,
+      delete: false,
+      location: false,
+    });
     expect((await as('user', 'GET', '/api/people/3e9f2a3c-0000-4000-8000-000000000000/photos')).status).toBe(404);
   });
 
@@ -326,7 +330,7 @@ describe('tagging a person in any family photo (step 58a)', () => {
     expect(added.status).toBe(201);
     expect(added.body!['people']).toEqual(expect.arrayContaining([family.person.daniel, family.person.marcus]));
     // Being in it now, the Member may change its date (ADR 0034), but still not delete it.
-    expect(added.body!['permissions']).toEqual({ edit: true, delete: false });
+    expect(added.body!['permissions']).toEqual({ edit: true, delete: false, location: false });
     const set = await as('member', 'PATCH', `/api/people/${family.person.marcus}`, { photoMediaId: id });
     expect(set.status).toBe(200);
     const shows = (await as('user', 'GET', `/api/media?person=${family.person.marcus}`)).body!['items'] as Json[];

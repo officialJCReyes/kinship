@@ -25,7 +25,7 @@ const ITEM = (id: string, people: string[] = ['ben']): MediaListItem => ({
   createdAt: '2026-01-01T00:00:00Z',
   uploadedBy: 'u-admin',
   people,
-  permissions: { edit: true, delete: true },
+  permissions: { edit: true, delete: true, location: false },
   shows: [],
 });
 

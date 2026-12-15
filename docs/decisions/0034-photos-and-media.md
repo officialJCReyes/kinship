@@ -5,6 +5,7 @@
 - Builds on: [0033 File encryption and storage](0033-file-encryption-and-storage.md), [0035 Restoring a backup that carries photos](0035-restore-with-photos.md)
 - Migration: none in this part (the tables are 0021 and 0022).
 - Amended by: [0046 Photo tagging and crop](0046-photo-tagging-and-crop.md) (step 58a: anyone who may change a person can tag them in any family photo, and so choose any family photo as their profile photo).
+- Amended by: [0047 Photo location](0047-photo-location.md) (step 59: the GPS position read from the original may be kept apart from the file, by the uploader's choice; no stored or served file ever carries it).
 
 ## Context
 Photos arrive from family members' phones and cameras: any size, any orientation, carrying GPS positions, camera serial numbers and sometimes a hidden thumbnail of an earlier edit. They are shown to everyone with an account, so what is stored must be a picture and only a picture, and what is served must never be able to run as anything else.

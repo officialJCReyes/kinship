@@ -26,7 +26,7 @@ const ITEM = (id: string, people: string[], extra: Partial<MediaListItem> = {}):
   createdAt: '2026-01-01T00:00:00Z',
   uploadedBy: 'u-admin',
   people,
-  permissions: { edit: true, delete: true },
+  permissions: { edit: true, delete: true, location: false },
   shows: people.map(rel),
   ...extra,
 });
@@ -249,7 +249,7 @@ describe('the viewer on the Media page', () => {
   });
 
   it('a User is offered no tagging', async () => {
-    routes([ITEM('a', ['ben'], { permissions: { edit: false, delete: false } })], READER);
+    routes([ITEM('a', ['ben'], { permissions: { edit: false, delete: false, location: false } })], READER);
     fireEvent.click(await screen.findByRole('button', { name: 'Open photo of Ben Hale' }));
     const dialog = await screen.findByRole('dialog', { name: 'Photo of Ben Hale' });
     expect(within(dialog).queryByRole('button', { name: 'Tag a person…' })).toBeNull();
@@ -257,7 +257,7 @@ describe('the viewer on the Media page', () => {
   });
 
   it('shows only what the permissions in the response allow', async () => {
-    routes([ITEM('a', ['ben'], { permissions: { edit: false, delete: false } })], READER);
+    routes([ITEM('a', ['ben'], { permissions: { edit: false, delete: false, location: false } })], READER);
     fireEvent.click(await screen.findByRole('button', { name: 'Open photo of Ben Hale' }));
     const dialog = await screen.findByRole('dialog', { name: 'Photo of Ben Hale' });
     expect(within(dialog).queryByRole('button', { name: 'Delete photo' })).toBeNull();
