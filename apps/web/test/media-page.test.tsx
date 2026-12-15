@@ -6,7 +6,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, detailFor, haleRoutes, MEMBER, PEOPLE, READER } from './family.js';
 import type { MockRoute } from './helpers.js';
-import { calls, mockApi, renderApp } from './helpers.js';
+import { calls, mockApi, renderApp, closeCropAfterNewPhoto } from './helpers.js';
 
 afterEach(() => {
   cleanup();
@@ -160,7 +160,7 @@ describe('the viewer on the Media page', () => {
     let dialog = await screen.findByRole('dialog', { name: 'Photo of Ben Hale' });
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Set as profile photo' }));
     await waitFor(() => expect(calls(fetchMock)).toContain('PATCH /api/people/ben'));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await closeCropAfterNewPhoto('Ben Hale');
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open photo of Ben Hale' }));
     dialog = await screen.findByRole('dialog', { name: 'Photo of Ben Hale' });
@@ -242,7 +242,7 @@ describe('the viewer on the Media page', () => {
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Person' }), { target: { value: 'ca' } });
     fireEvent.click(await within(dialog).findByRole('option', { name: /Carla Nair/ }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use as profile photo' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await closeCropAfterNewPhoto('Carla Nair');
     const all = calls(fetchMock);
     expect(all.indexOf('POST /api/media/a/people')).toBeGreaterThan(-1);
     expect(all.indexOf('POST /api/media/a/people')).toBeLessThan(all.indexOf('PATCH /api/people/carla'));

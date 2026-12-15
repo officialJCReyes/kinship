@@ -8,7 +8,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, detailFor, haleRoutes, MEMBER, READER } from './family.js';
 import type { MockRoute } from './helpers.js';
-import { calls, mockApi, renderApp } from './helpers.js';
+import { calls, mockApi, renderApp, closeCropAfterNewPhoto } from './helpers.js';
 
 afterEach(() => {
   cleanup();
@@ -191,7 +191,7 @@ describe('Choose a photo', () => {
     fireEvent.click(choose);
     const dialog = await screen.findByRole('dialog', { name: 'Choose a profile photo for Ben Hale' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use photo 1 as the profile photo' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await closeCropAfterNewPhoto('Ben Hale');
     const patch = [...fetchMock.mock.calls].find(
       ([input, init]) => String(input) === '/api/people/ben' && init?.method === 'PATCH',
     );
@@ -226,7 +226,7 @@ describe('Choose a photo', () => {
       name: 'Tag Ben Hale in photo 1 and use it as the profile photo',
     });
     fireEvent.click(tile);
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await closeCropAfterNewPhoto('Ben Hale');
     const all = calls(fetchMock);
     expect(all.indexOf('POST /api/media/f1/people')).toBeGreaterThan(-1);
     expect(all.indexOf('POST /api/media/f1/people')).toBeLessThan(all.indexOf('PATCH /api/people/ben'));
@@ -252,7 +252,7 @@ describe('Choose a photo', () => {
     const dialog = await screen.findByRole('dialog');
     expect((within(dialog).getByRole('radio', { name: 'All family photos' }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use photo 1 as the profile photo' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await closeCropAfterNewPhoto('Ben Hale');
     expect(calls(fetchMock)).toContain('PATCH /api/people/ben');
     expect(calls(fetchMock).some((c) => c.startsWith('POST /api/media/'))).toBe(false);
   });
@@ -370,5 +370,176 @@ describe('where the camera is, and who sees it', () => {
     cleanup();
     await openProfile(benRoutes(MEMBER));
     expect(screen.queryByRole('button', { name: /profile photo$/ })).toBeNull();
+  });
+});
+
+describe('the crop (step 58c)', () => {
+  const CROP = (over: Record<string, unknown> = {}) => ({
+    mediaId: 'p2',
+    x: 200,
+    y: 0,
+    size: 600,
+    width: 800,
+    height: 600,
+    automatic: true,
+    avatarId: null,
+    ...over,
+  });
+  const media = { 'GET /api/media?person=ben': { status: 200, body: { items: [ITEM('p2')], nextCursor: null } } };
+
+  /** Ben with profile photo p2, and maybe a saved crop. */
+  function withCrop(avatarId: string | null, extra: Record<string, MockRoute> = {}) {
+    const detail = detailFor(ADMIN, 'ben');
+    return haleRoutes(ADMIN, {
+      'GET /api/people/ben': {
+        status: 200,
+        body: { ...detail, person: { ...detail.person, photoMediaId: 'p2', avatarId } },
+      },
+      'GET /api/media': { status: 200, body: { items: [ITEM('p2')], nextCursor: null } },
+      ...media,
+      ...extra,
+    });
+  }
+
+  async function openCrop(routes: Record<string, MockRoute>) {
+    const fetchMock = await openProfile(routes);
+    fireEvent.click(within(openMenu('Change profile photo')).getByRole('menuitem', { name: 'Adjust crop' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Crop the profile photo of Ben Hale' });
+    const frame = await within(dialog).findByRole('group', { name: 'The photo of Ben Hale in the circle' });
+    return { fetchMock, dialog, frame };
+  }
+
+  it('the avatar shows the saved crop when there is one, else the photo’s own avatar', async () => {
+    await openProfile(withCrop('c1'));
+    expect(document.querySelector('.profile-avatar img')!.getAttribute('src')).toBe('/api/avatars/c1');
+    cleanup();
+    await openProfile(withCrop(null));
+    expect(document.querySelector('.profile-avatar img')!.getAttribute('src')).toBe('/api/media/p2/avatar');
+  });
+
+  it('the menu offers "Adjust crop" with a profile photo, and "Use the automatic crop" only with a saved crop', async () => {
+    await openProfile(withCrop(null));
+    expect(
+      within(openMenu('Change profile photo'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Upload a new photo', expect.stringMatching(/^Choose a photo/), 'Adjust crop', 'Remove profile photo']);
+    cleanup();
+    await openProfile(withCrop('c1'));
+    expect(
+      within(openMenu('Change profile photo'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toContain('Use the automatic crop');
+  });
+
+  it('opens on the automatic crop; arrow keys and the slider move it; Save sends the square for that photo', async () => {
+    const { fetchMock, dialog, frame } = await openCrop(
+      withCrop(null, {
+        'GET /api/people/ben/avatar-crop': { status: 200, body: CROP() },
+        'PUT /api/people/ben/avatar-crop': { status: 200, body: CROP({ automatic: false, avatarId: 'c2' }) },
+      }),
+    );
+    expect(frame.getAttribute('data-crop')).toBe('200,0,600');
+    // The photo is drawn so the square fills the 280 px window.
+    const img = frame.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('/api/media/p2/full');
+    expect(parseFloat(img.style.width)).toBeCloseTo((800 * 280) / 600, 2);
+    expect(parseFloat(img.style.left)).toBeCloseTo((-200 * 280) / 600, 2);
+    fireEvent.keyDown(frame, { key: 'ArrowLeft' });
+    expect(frame.getAttribute('data-crop')).toBe('188,0,600');
+    fireEvent.keyDown(frame, { key: 'ArrowRight', shiftKey: true });
+    expect(frame.getAttribute('data-crop')).toBe('200,0,600');
+    // Nothing can go past the edge: up is already at the top.
+    fireEvent.keyDown(frame, { key: 'ArrowUp' });
+    expect(frame.getAttribute('data-crop')).toBe('200,0,600');
+    fireEvent.change(within(dialog).getByRole('slider', { name: 'Zoom' }), { target: { value: '50' } });
+    expect(frame.getAttribute('data-crop')).toBe('326,126,348');
+    fireEvent.keyDown(frame, { key: '+' });
+    expect(frame.getAttribute('data-crop')).toBe('351,151,298');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save crop' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const put = [...fetchMock.mock.calls].find(
+      ([input, init]) => String(input) === '/api/people/ben/avatar-crop' && init?.method === 'PUT',
+    );
+    expect(JSON.parse(String(put![1]!.body))).toEqual({ mediaId: 'p2', x: 351, y: 151, size: 298 });
+    expect(await screen.findByText('Crop saved for Ben Hale.')).toBeTruthy();
+  });
+
+  it('dragging the photo moves the square the other way', async () => {
+    const { frame } = await openCrop(
+      withCrop(null, { 'GET /api/people/ben/avatar-crop': { status: 200, body: CROP({ size: 300, y: 100 }) } }),
+    );
+    fireEvent.pointerDown(frame, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+    // 28 screen pixels at 280 px for 300 photo pixels: 30 photo pixels.
+    fireEvent.pointerMove(frame, { pointerId: 1, clientX: 128, clientY: 72 });
+    fireEvent.pointerUp(frame, { pointerId: 1 });
+    expect(frame.getAttribute('data-crop')).toBe('170,130,300');
+  });
+
+  it('Save with nothing moved keeps the automatic crop without a request; Cancel changes nothing', async () => {
+    const { fetchMock, dialog } = await openCrop(
+      withCrop(null, { 'GET /api/people/ben/avatar-crop': { status: 200, body: CROP() } }),
+    );
+    expect(within(dialog).queryByRole('button', { name: 'Use the automatic crop' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save crop' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(calls(fetchMock).some((c) => c.startsWith('PUT '))).toBe(false);
+  });
+
+  it('a saved crop can go back to the automatic one, from the dialog or straight from the menu', async () => {
+    const { fetchMock, dialog } = await openCrop(
+      withCrop('c1', {
+        'GET /api/people/ben/avatar-crop': { status: 200, body: CROP({ automatic: false, avatarId: 'c1' }) },
+        'DELETE /api/people/ben/avatar-crop': { status: 204 },
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use the automatic crop' }));
+    await waitFor(() => expect(calls(fetchMock)).toContain('DELETE /api/people/ben/avatar-crop'));
+    expect(await screen.findByText('Ben Hale is back to the automatic crop.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    cleanup();
+
+    const again = await openProfile(withCrop('c1', { 'DELETE /api/people/ben/avatar-crop': { status: 204 } }));
+    fireEvent.click(within(openMenu('Change profile photo')).getByRole('menuitem', { name: 'Use the automatic crop' }));
+    await waitFor(() => expect(calls(again)).toContain('DELETE /api/people/ben/avatar-crop'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says so when the profile photo was changed meanwhile', async () => {
+    const { dialog, frame } = await openCrop(
+      withCrop(null, {
+        'GET /api/people/ben/avatar-crop': { status: 200, body: CROP() },
+        'PUT /api/people/ben/avatar-crop': { status: 409, body: { error: 'photo_changed' } },
+      }),
+    );
+    fireEvent.keyDown(frame, { key: 'ArrowLeft' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save crop' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'The profile photo was changed meanwhile. Open it again to adjust the crop.',
+    );
+  });
+
+  it('opens by itself after a new profile photo, with the automatic crop filled in', async () => {
+    const detail = detailFor(ADMIN, 'ben');
+    await openProfile(
+      benRoutes(ADMIN, null, {
+        'GET /api/media?person=ben': { status: 200, body: { items: [ITEM('p2')], nextCursor: null } },
+        'PATCH /api/people/ben': {
+          status: 200,
+          body: { person: { ...detail.person, photoMediaId: 'p2' }, warnings: [] },
+        },
+        'GET /api/people/ben/avatar-crop': { status: 200, body: CROP() },
+      }),
+    );
+    const choose = within(openMenu()).getByRole('menuitem', { name: /Choose a photo/ });
+    await waitFor(() => expect(choose.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(choose);
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Use photo 1 as the profile photo' }),
+    );
+    const crop = await screen.findByRole('dialog', { name: 'Crop the profile photo of Ben Hale' });
+    expect(await within(crop).findByText(/Cancel keeps the automatic crop\./)).toBeTruthy();
+    expect((await within(crop).findByRole('group')).getAttribute('data-crop')).toBe('200,0,600');
   });
 });

@@ -501,6 +501,20 @@ export const en = {
   'photo.menu.chooseNone': 'There are no family photos yet.',
   'photo.menu.chooseLoading': 'Looking for photos…',
   'photo.menu.removeProfile': 'Remove profile photo',
+  'photo.menu.adjustCrop': 'Adjust crop',
+  'photo.menu.resetCrop': 'Use the automatic crop',
+  'photo.crop.title': 'Crop the profile photo of {name}',
+  'photo.crop.help':
+    'Drag the photo, or use the arrow keys, to choose what shows in the circle. Zoom with the slider, or with + and −. The photo itself does not change.',
+  'photo.crop.helpNew':
+    'Choose what shows in the circle: drag the photo or use the arrow keys, and zoom with the slider or with + and −. Cancel keeps the automatic crop.',
+  'photo.crop.window': 'The photo of {name} in the circle',
+  'photo.crop.zoom': 'Zoom',
+  'photo.crop.save': 'Save crop',
+  'photo.crop.reset': 'Use the automatic crop',
+  'photo.crop.saved': 'Crop saved for {name}.',
+  'photo.crop.resetDone': '{name} is back to the automatic crop.',
+  'photo.crop.open': 'Adjust crop',
   'photo.removeProfile.title': 'Remove {name}’s profile photo?',
   'photo.removeProfile.body':
     'The photo stays in {name}’s photos and on the Media page. Their initials show instead, everywhere.',
