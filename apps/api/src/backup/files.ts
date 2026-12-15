@@ -43,12 +43,41 @@ export interface CollectedFiles {
 export const objectPath = (filesDir: string, storageId: string): string =>
   join(filesDir, 'objects', storageId.slice(0, 2), storageId);
 
-/** Bytes of the stored files the database knows about (both variants), for the free-space rule. */
+/**
+ * Whether this database has the people's crops (0034). A database restored from an older archive (0.3.0 is schema 24) does not
+ * until its newer migrations run, and SQL that names a missing table fails before it runs, so every query of the crops asks first.
+ */
+export async function hasAvatarTable(conn: UntypedDb | { executeQuery: unknown }): Promise<boolean> {
+  const result = await sql<{ n: string | null }>`select to_regclass('public.person_avatars')::text as n`.execute(
+    conn as UntypedDb,
+  );
+  return result.rows[0]?.n != null;
+}
+
+/** Every file name the rows use: both variants of each photo, and each person's crop when the database has them. */
+export async function storedFileNames(conn: UntypedDb | { executeQuery: unknown }): Promise<string[]> {
+  const db = conn as UntypedDb;
+  const rows = (await hasAvatarTable(db))
+    ? await sql<{ id: string }>`
+        select storage_id as id from media_files union all select avatar_storage_id from media_files
+        union all select storage_id from person_avatars order by 1`.execute(db)
+    : await sql<{ id: string }>`
+        select storage_id as id from media_files union all select avatar_storage_id from media_files order by 1`.execute(
+        db,
+      );
+  return rows.rows.map((r) => r.id);
+}
+
+/** Bytes of the stored files the database knows about (both variants, and the crops), for the free-space rule. */
 export async function storedFilesBytes(conn: UntypedDb | { executeQuery: unknown }): Promise<number> {
+  const db = conn as UntypedDb;
   const result = await sql<{
     n: string;
-  }>`select coalesce(sum(size + avatar_size), 0)::text as n from media_files`.execute(conn as UntypedDb);
-  return Number(result.rows[0]?.n ?? 0);
+  }>`select coalesce(sum(size + avatar_size), 0)::text as n from media_files`.execute(db);
+  const crops = (await hasAvatarTable(db))
+    ? await sql<{ n: string }>`select coalesce(sum(bytes), 0)::text as n from person_avatars`.execute(db)
+    : null;
+  return Number(result.rows[0]?.n ?? 0) + Number(crops?.rows[0]?.n ?? 0);
 }
 
 /**
@@ -61,11 +90,7 @@ export async function storedFilesBytes(conn: UntypedDb | { executeQuery: unknown
  * the file as it was at the snapshot. A file that is gone by the time it is staged is listed as missing, like one that was never there.
  */
 export async function collectFiles(conn: UntypedDb, filesDir: string, stageDir?: string): Promise<CollectedFiles> {
-  const rows = await sql<{ id: string }>`
-    select storage_id as id from media_files union all select avatar_storage_id from media_files order by 1`.execute(
-    conn,
-  );
-  const ids = rows.rows.map((r) => r.id);
+  const ids = await storedFileNames(conn);
   const index: FilesIndex = { version: 1, files: [], missing: [] };
   const paths = new Map<string, string>();
   if (ids.length === 0) return { index, paths, bytes: 0 };

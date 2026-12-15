@@ -24,9 +24,9 @@ export function registerFilesAdminRoutes(
     const status = files ? await files.refresh() : { state: 'key_missing' as const, keyId: null };
     const totals = await request.withTransaction((trx) =>
       sql<{ n: string; bytes: string }>`
-          select count(*)::text as n, coalesce(sum(size + avatar_size), 0)::text as bytes from media_files`.execute(
-        trx,
-      ),
+          select count(*)::text as n,
+                 (coalesce(sum(size + avatar_size), 0) + (select coalesce(sum(bytes), 0) from person_avatars))::text as bytes
+            from media_files`.execute(trx),
     );
     return { ...status, photos: Number(totals.rows[0]?.n ?? 0), photoBytes: Number(totals.rows[0]?.bytes ?? 0) };
   });

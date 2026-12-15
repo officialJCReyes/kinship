@@ -48,6 +48,7 @@ describe('routes', () => {
         (r) =>
           /^\w+ \/api\/(people|unions|labels|tree|relationship)/.test(r) &&
           !r.includes('/photos') &&
+          !r.includes('/avatar-crop') &&
           !r.startsWith('HEAD '),
       )
       .sort();

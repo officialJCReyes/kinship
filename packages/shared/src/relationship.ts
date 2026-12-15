@@ -892,6 +892,7 @@ export type RelPerson = Pick<
   | 'death'
   | 'isPlaceholder'
   | 'photoMediaId'
+  | 'avatarId'
 >;
 
 /** A custom label between the pair, from the first person's side (ADR 0009). */

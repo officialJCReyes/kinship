@@ -18,6 +18,8 @@ export const PHOTO_LIMITS = {
   fullPx: 2400,
   /** The side of the square avatar variant. */
   avatarPx: 192,
+  /** The smallest square a crop may be, in pixels of the full-size variant (a face in a group photo; at most 2x enlarged). */
+  cropMinPx: 96,
 } as const;
 
 /** One photo, as the API shows it. */
@@ -37,6 +39,41 @@ export interface MediaInfo {
   /** What the signed-in account may do with it. */
   permissions: { edit: boolean; delete: boolean };
 }
+
+/**
+ * A person's crop of their profile photo (step 58b, ADR 0046): the square, in pixels of the photo's full-size variant
+ * (`width` x `height`), that makes their round picture. GET /api/people/:id/avatar-crop answers it; PUT saves it; DELETE goes back
+ * to the automatic crop.
+ */
+export interface AvatarCrop {
+  /** The profile photo the square is of. */
+  mediaId: string;
+  x: number;
+  y: number;
+  size: number;
+  /** Pixels of the photo's full-size variant: the square fits inside. */
+  width: number;
+  height: number;
+  /**
+   * True when nothing was saved: the square is the automatic one, worked out from the photo the way its own avatar was made at
+   * upload, and the picture shown is the photo's own avatar.
+   */
+  automatic: boolean;
+  /** The saved crop's picture (GET /api/avatars/:avatarId), or null when automatic. */
+  avatarId: string | null;
+}
+
+/** PUT /api/people/:id/avatar-crop. `mediaId` must still be the person's profile photo (409 `photo_changed` when it is not). */
+export interface AvatarCropRequest {
+  mediaId: string;
+  x: number;
+  y: number;
+  size: number;
+}
+
+/** The smallest crop allowed in a photo of this size: cropMinPx, or the photo's short side when that is smaller. */
+export const minCropSize = (width: number, height: number): number =>
+  Math.max(1, Math.min(PHOTO_LIMITS.cropMinPx, width, height));
 
 /** POST /api/media/:id/people: tag this person in the photo. Answers the photo (201 when the tag is new, 200 when it was there). */
 export interface MediaTagRequest {
@@ -88,6 +125,10 @@ export const MEDIA_ERROR_CODES = [
   'image_too_many_pixels',
   /** The photo is not linked to this person, so it cannot be their profile photo (409). */
   'photo_not_linked',
+  /** A crop that is not a whole-pixel square inside the photo, or smaller than the smallest allowed (400). */
+  'invalid_crop',
+  /** The crop is of a photo that is no longer the person's profile photo (409): someone changed it meanwhile. */
+  'photo_changed',
 ] as const;
 export type MediaErrorCode = (typeof MEDIA_ERROR_CODES)[number];
 
@@ -102,4 +143,10 @@ export const MEDIA_ROUTES = [
   { method: 'DELETE', path: '/api/media/:id', access: 'admin-or-uploader' },
   /** :variant is `avatar` (192 px square) or `full` (at most 2400 px). One route, so every picture shares one rate-limit bucket. */
   { method: 'GET', path: '/api/media/:id/:variant', access: 'signed-in' },
+  /** The person's crop of their profile photo (step 58b): the saved one, or the automatic one. */
+  { method: 'GET', path: '/api/people/:id/avatar-crop', access: 'signed-in' },
+  { method: 'PUT', path: '/api/people/:id/avatar-crop', access: 'edit-person' },
+  { method: 'DELETE', path: '/api/people/:id/avatar-crop', access: 'edit-person' },
+  /** A saved crop's 192 px picture. In the same rate-limit bucket as the photos. */
+  { method: 'GET', path: '/api/avatars/:id', access: 'signed-in' },
 ] as const;

@@ -2,8 +2,10 @@
 //
 // Photos (ADR 0034). Upload is the raw picture as the request body (no multipart): the type comes from its first bytes. Serving
 // decrypts the whole file before the first byte is sent, so a damaged file is an error and never a half picture.
-import { MEDIA_PAGE_SIZE } from '@kinship/shared';
+import { MEDIA_PAGE_SIZE, minCropSize } from '@kinship/shared';
 import type {
+  AvatarCrop,
+  AvatarCropRequest,
   MediaInfo,
   MediaListItem,
   MediaPage,
@@ -12,10 +14,10 @@ import type {
   PersonPhotos,
   PhotoUploadResponse,
 } from '@kinship/shared';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Transaction } from 'kysely';
 import type { Database } from '../db.js';
-import { ApiError, badRequest, forbidden, notFound } from '../errors.js';
+import { ApiError, badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { FileCryptoError } from '../files/crypto.js';
 import { createObjectStore } from '../files/objects.js';
 import type { FilesService } from '../files/state.js';
@@ -24,8 +26,9 @@ import { canEditPerson, isAdmin } from '../people/actor.js';
 import type { Actor } from '../people/actor.js';
 import { withActor } from '../people/run.js';
 import { toRelPerson } from '../people/relationship.js';
-import { getPerson, isUuid, PERSON_COLUMNS } from '../people/store.js';
-import { processImage } from '../media/image.js';
+import { avatarIdOf, getPerson, isUuid, PERSON_COLUMNS } from '../people/store.js';
+import { autoCropOf, avatarOf, processImage } from '../media/image.js';
+import { avatarById, avatarOfPerson, deleteAvatar, replaceAvatar } from '../media/avatars.js';
 import {
   deleteMedia,
   getMedia,
@@ -151,7 +154,11 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
           ? await trx
               .selectFrom('media_people as mp')
               .innerJoin('people as p', 'p.id', 'mp.person_id')
-              .select([...PERSON_COLUMNS.map((c) => `p.${c}` as `p.${(typeof PERSON_COLUMNS)[number]}`), 'mp.media_id'])
+              .select([
+                ...PERSON_COLUMNS.map((c) => `p.${c}` as `p.${(typeof PERSON_COLUMNS)[number]}`),
+                avatarIdOf('p.id'),
+                'mp.media_id',
+              ])
               .where('mp.media_id', 'in', ids)
               .execute()
           : [];
@@ -342,6 +349,36 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
     return reply.code(204).send();
   });
 
+  /**
+   * A stored file, decrypted, whole. 503 when the key is not the one it was sealed with, 404 when the file is gone, 500 (logged)
+   * when it does not open.
+   */
+  const openStored = (request: FastifyRequest, service: FilesService, keyId: string, storageId: string): Buffer => {
+    const keys = service.keys();
+    if (!keys || keyId !== keys.keyId.toString('hex'))
+      throw new ApiError(503, 'files_unavailable', { reason: 'key_mismatch' });
+    const objects = createObjectStore(service.dir, () => keys);
+    try {
+      return objects.read(storageId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw notFound('photo_not_found');
+      if (error instanceof FileCryptoError) {
+        request.log.error({ code: error.code, file: storageId.slice(0, 8) }, 'a stored photo could not be decrypted');
+        throw new ApiError(500, 'internal_error');
+      }
+      throw error;
+    }
+  };
+
+  // Whatever the browser is shown, it is only ever shown as a picture: stored type, no sniffing, no scripts, no framing.
+  const sendPicture = (reply: FastifyReply, mime: string, bytes: Buffer) =>
+    reply
+      .header('Content-Type', mime)
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .header('Cache-Control', 'private, max-age=31536000, immutable')
+      .send(bytes);
+
   // --- the picture itself --------------------------------------------------
   // One route for both variants, so every picture a person looks at counts in one bucket.
   app.get(
@@ -353,30 +390,176 @@ export function registerMediaRoutes(app: FastifyInstance, options: MediaRouteOpt
       const service = await ready(false);
       const row = await request.withTransaction((trx) => getMedia(trx, id));
       if (!row) throw notFound('photo_not_found');
+      const bytes = openStored(request, service, row.keyId, variant === 'avatar' ? row.avatarStorageId : row.storageId);
+      return sendPicture(reply, row.mime, bytes);
+    },
+  );
+
+  // --- a person's crop of their profile photo (step 58b, ADR 0046) ------------
+  // The crop is the person's, not the photo's: the photo, its own avatar and the Media grid never change. A saved crop is a small
+  // file of its own (192 px, sealed like every other), cut from the full-size variant. No saved crop is "the automatic crop": the
+  // photo's own avatar, made at upload. The rule is the person's (canEditPerson), the same as setting the profile photo.
+
+  /** The saved crop as the API shows it. */
+  const savedCrop = (
+    saved: { id: string; mediaId: string; x: number; y: number; size: number },
+    row: MediaRow,
+  ): AvatarCrop => ({
+    mediaId: saved.mediaId,
+    x: saved.x,
+    y: saved.y,
+    size: saved.size,
+    width: row.width,
+    height: row.height,
+    automatic: false,
+    avatarId: saved.id,
+  });
+
+  app.get(
+    '/api/people/:id/avatar-crop',
+    { config: editLimit, schema: { params: uuidParams('id') } },
+    async (request): Promise<AvatarCrop> => {
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) throw notFound('person_not_found');
+      const found = await withActor(request, async (trx) => {
+        const person = await getPerson(trx, id);
+        if (!person) throw notFound('person_not_found');
+        if (!person.photo_media_id) throw notFound('photo_not_found');
+        const row = await getMedia(trx, person.photo_media_id);
+        if (!row) throw notFound('photo_not_found');
+        return { row, saved: await avatarOfPerson(trx, id) };
+      });
+      if (found.saved && found.saved.mediaId === found.row.id) return savedCrop(found.saved, found.row);
+      // The automatic crop, worked out from the full-size variant the way the photo's own avatar was made.
+      const service = await ready(false);
+      const square = await autoCropOf(openStored(request, service, found.row.keyId, found.row.storageId));
+      return {
+        mediaId: found.row.id,
+        ...square,
+        width: found.row.width,
+        height: found.row.height,
+        automatic: true,
+        avatarId: null,
+      };
+    },
+  );
+
+  app.put(
+    '/api/people/:id/avatar-crop',
+    {
+      config: editLimit,
+      schema: {
+        params: uuidParams('id'),
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['mediaId', 'x', 'y', 'size'],
+          properties: {
+            mediaId: { type: 'string', maxLength: 64 },
+            x: { type: 'integer', minimum: 0, maximum: 100000 },
+            y: { type: 'integer', minimum: 0, maximum: 100000 },
+            size: { type: 'integer', minimum: 1, maximum: 100000 },
+          },
+        },
+      },
+    },
+    async (request): Promise<AvatarCrop> => {
+      const { id } = request.params as { id: string };
+      const crop = request.body as AvatarCropRequest;
+      if (!isUuid(id)) throw notFound('person_not_found');
+      if (!isUuid(crop.mediaId)) throw conflict('photo_changed');
+      const service = await ready(true);
+      // Who may do this, and whether the square fits, is settled before any CPU is spent on the picture.
+      const row = await withActor(request, async (trx, actor) => {
+        const person = await getPerson(trx, id);
+        if (!person) throw notFound('person_not_found');
+        if (!(await canEditPerson(trx, actor, person))) throw forbidden();
+        if (person.photo_media_id !== crop.mediaId) throw conflict('photo_changed');
+        const media = await getMedia(trx, crop.mediaId);
+        if (!media) throw conflict('photo_changed');
+        return media;
+      });
+      if (
+        crop.size < minCropSize(row.width, row.height) ||
+        crop.x + crop.size > row.width ||
+        crop.y + crop.size > row.height
+      )
+        throw badRequest('invalid_crop');
       const keys = service.keys();
-      if (!keys || row.keyId !== keys.keyId.toString('hex'))
-        throw new ApiError(503, 'files_unavailable', { reason: 'key_mismatch' });
+      if (!keys) throw new ApiError(503, 'files_unavailable', { reason: 'key_missing' });
+      const picture = await avatarOf(openStored(request, service, row.keyId, row.storageId), row.mime, crop);
       const objects = createObjectStore(service.dir, () => keys);
-      let bytes: Buffer;
+      const written = objects.put(picture);
+      let saved: Awaited<ReturnType<typeof replaceAvatar>>;
       try {
-        bytes = objects.read(variant === 'avatar' ? row.avatarStorageId : row.storageId);
+        saved = await withActor(request, async (trx) => {
+          // The person's row is locked, so the profile photo cannot change between this look and the save.
+          // placeholders: included (one person by id; a placeholder has no profile photo, so it is refused below)
+          const now = await trx
+            .selectFrom('people')
+            .select('photo_media_id')
+            .where('id', '=', id)
+            .forUpdate()
+            .executeTakeFirst();
+          if (!now) throw notFound('person_not_found');
+          if (now.photo_media_id !== crop.mediaId) throw conflict('photo_changed');
+          return replaceAvatar(trx, {
+            personId: id,
+            mediaId: crop.mediaId,
+            x: crop.x,
+            y: crop.y,
+            size: crop.size,
+            storageId: written.storageId,
+            bytes: written.bytes,
+            keyId: keys.keyId.toString('hex'),
+          });
+        });
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw notFound('photo_not_found');
-        if (error instanceof FileCryptoError) {
-          request.log.error({ code: error.code, media: id }, 'a stored photo could not be decrypted');
-          throw new ApiError(500, 'internal_error');
+        // The row did not commit: the file is nobody's. (If this fails too, the sweeper removes it within the hour.)
+        try {
+          objects.remove(written.storageId);
+        } catch {
+          /* the sweeper will */
         }
         throw error;
       }
-      // Whatever the browser is shown, it is only ever shown as a picture: stored type, no sniffing, no scripts, no framing.
-      return reply
-        .header('Content-Type', row.mime)
-        .header('X-Content-Type-Options', 'nosniff')
-        .header('Content-Security-Policy', "default-src 'none'; sandbox")
-        .header('Cache-Control', 'private, max-age=31536000, immutable')
-        .send(bytes);
+      // After the commit: the last crop's file.
+      if (saved.replaced) removeFiles(request, files, [saved.replaced]);
+      return savedCrop(saved.row, row);
     },
   );
+
+  app.delete(
+    '/api/people/:id/avatar-crop',
+    { config: editLimit, schema: { params: uuidParams('id') } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      if (!isUuid(id)) throw notFound('person_not_found');
+      const gone = await withActor(request, async (trx, actor) => {
+        const person = await getPerson(trx, id);
+        if (!person) throw notFound('person_not_found');
+        if (!(await canEditPerson(trx, actor, person))) throw forbidden();
+        return deleteAvatar(trx, id);
+      });
+      // Already automatic is not an error. The file goes after the commit.
+      if (gone) removeFiles(request, files, [gone]);
+      return reply.code(204).send();
+    },
+  );
+
+  // A saved crop's picture. In the photos' rate-limit bucket: a tree draws hundreds of these at once.
+  app.get('/api/avatars/:id', { config: readLimit, schema: { params: uuidParams('id') } }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isUuid(id)) throw notFound('photo_not_found');
+    const service = await ready(false);
+    const found = await request.withTransaction(async (trx) => {
+      const avatar = await avatarById(trx, id);
+      const row = avatar ? await getMedia(trx, avatar.mediaId) : null;
+      return avatar && row ? { avatar, mime: row.mime } : null;
+    });
+    if (!found) throw notFound('photo_not_found');
+    return sendPicture(reply, found.mime, openStored(request, service, found.avatar.keyId, found.avatar.storageId));
+  });
 }
 
 /** Removes stored files, one by one; a failure is logged and left to the sweeper. */

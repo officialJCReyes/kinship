@@ -159,6 +159,19 @@ export interface Database {
     media_id: string;
     person_id: string;
   };
+  /** A person's own crop of their profile photo (0034): the square, in pixels of the full-size variant, and its 192 px file. */
+  person_avatars: {
+    person_id: string;
+    id: Generated<string>;
+    media_id: string;
+    x: number;
+    y: number;
+    size: number;
+    storage_id: string;
+    bytes: number | string;
+    key_id: string;
+    created_at: ColumnType<Date, never, never>;
+  };
   unions: {
     id: Generated<string>;
     partner_a_id: string;

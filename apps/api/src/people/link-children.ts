@@ -7,7 +7,7 @@ import { sql } from 'kysely';
 import type { Transaction } from 'kysely';
 import type { Database } from '../db.js';
 import { ApiError, conflict, fromDatabaseError } from '../errors.js';
-import { PERSON_COLUMNS, parentAgeWarnings } from './store.js';
+import { avatarIdOf, PERSON_COLUMNS, parentAgeWarnings } from './store.js';
 import type { PersonRow, UnionRow } from './store.js';
 
 type Trx = Transaction<Database>;
@@ -50,6 +50,7 @@ export async function linkableChildren(
     .selectFrom('person_parents as pp')
     .innerJoin('people as c', 'c.id', 'pp.child_id')
     .select(PERSON_COLUMNS.map((column) => `c.${column}` as const))
+    .select(avatarIdOf('c.id'))
     .select('pp.kind')
     .where('pp.parent_id', '=', parentId)
     .orderBy(sql`c.birth_from nulls last`)

@@ -6,6 +6,7 @@
 import type { Transaction } from 'kysely';
 import { sql } from 'kysely';
 import type { Database, UntypedDb } from '../db.js';
+import { avatarFilesOfMedia } from './avatars.js';
 
 type Trx = Transaction<Database>;
 
@@ -185,12 +186,14 @@ export interface RemovedFiles {
 
 /** Deletes a photo row (its links go with it) and returns the files to remove after the commit. null when it is not there or not allowed. */
 export async function deleteMedia(trx: Trx, id: string): Promise<RemovedFiles | null> {
+  // The crops of this photo (0034) go with it: their rows cascade, their files are removed with the photo's.
+  const crops = await avatarFilesOfMedia(trx, [id]);
   const row = await trx
     .deleteFrom('media_files')
     .where('id', '=', id)
     .returning(['storage_id', 'avatar_storage_id'])
     .executeTakeFirst();
-  return row ? { storageIds: [row.storage_id, row.avatar_storage_id] } : null;
+  return row ? { storageIds: [row.storage_id, row.avatar_storage_id, ...crops] } : null;
 }
 
 /**
@@ -198,12 +201,20 @@ export async function deleteMedia(trx: Trx, id: string): Promise<RemovedFiles | 
  * returns their files to remove after the commit. A photo that shows someone else too stays.
  */
 export async function deleteMediaOnlyOf(trx: Trx, personId: string): Promise<RemovedFiles> {
+  // The person's own crop (0034) goes with them, whichever photo it is of (a photo only they are in has no other crop).
+  const crop = await trx
+    .selectFrom('person_avatars')
+    .select('storage_id')
+    .where('person_id', '=', personId)
+    .executeTakeFirst();
   const rows = await sql<{ storage_id: string; avatar_storage_id: string }>`
     delete from media_files m
      where exists (select 1 from media_people mp where mp.media_id = m.id and mp.person_id = ${personId}::uuid)
        and not exists (select 1 from media_people mp where mp.media_id = m.id and mp.person_id <> ${personId}::uuid)
     returning m.storage_id, m.avatar_storage_id`.execute(trx);
-  return { storageIds: rows.rows.flatMap((r) => [r.storage_id, r.avatar_storage_id]) };
+  return {
+    storageIds: [...rows.rows.flatMap((r) => [r.storage_id, r.avatar_storage_id]), ...(crop ? [crop.storage_id] : [])],
+  };
 }
 
 // ---- questions asked outside a request (start-up, the sweeper): the database answers them without a signed-in account ----
@@ -219,7 +230,7 @@ export async function storedKeyIds(db: UntypedDb): Promise<string[]> {
   return r.rows.map((row) => row.id);
 }
 
-/** Every file name the rows use (full and avatar). */
+/** Every file name the rows use (full, avatar, and the people's crops since 0034). */
 export async function usedStorageIds(db: UntypedDb): Promise<Set<string>> {
   const r = await sql<{ id: string }>`select public.kinship_media_storage_ids() as id`.execute(db);
   return new Set(r.rows.map((row) => row.id));
