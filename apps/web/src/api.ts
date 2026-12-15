@@ -94,6 +94,7 @@ import type {
   LinkKind,
   MediaInfo,
   MediaPage,
+  MediaTagRequest,
   MediaPatch,
   PersonPhotos,
   PhotoUploadResponse,
@@ -511,13 +512,15 @@ function succeeded(reply: Reply): boolean {
 }
 
 export async function listPeople(
-  params: { q?: string; cursor?: string | null; limit?: number },
+  params: { q?: string; cursor?: string | null; limit?: number; editable?: boolean },
   signal?: AbortSignal,
 ): Promise<PeoplePage> {
   const query = new URLSearchParams();
   if (params.q?.trim()) query.set('q', params.q.trim());
   if (params.cursor) query.set('cursor', params.cursor);
   if (params.limit) query.set('limit', String(params.limit));
+  // Only the people this account may change (the picker that tags a photo).
+  if (params.editable) query.set('editable', 'true');
   const path = `/api/people${query.size ? `?${query}` : ''}`;
   const reply = await send('GET', path, undefined, signal);
   if (reply.status !== 200) fail(path, reply);
@@ -652,6 +655,14 @@ export async function deleteMedia(id: string): Promise<void> {
 }
 
 /** Takes the photo off one person (it stays for the others). */
+/** Tags a person in any family photo (step 58a). Tagging someone already in it is not an error. */
+export async function tagPhoto(mediaId: string, personId: string): Promise<MediaInfo> {
+  const path = `/api/media/${encodeURIComponent(mediaId)}/people`;
+  const reply = await send('POST', path, { personId } satisfies MediaTagRequest);
+  if (!succeeded(reply)) fail(path, reply);
+  return reply.body as MediaInfo;
+}
+
 export async function removePhotoFromPerson(personId: string, mediaId: string): Promise<void> {
   const path = `/api/people/${encodeURIComponent(personId)}/photos/${encodeURIComponent(mediaId)}`;
   const reply = await send('DELETE', path);

@@ -38,6 +38,11 @@ export interface MediaInfo {
   permissions: { edit: boolean; delete: boolean };
 }
 
+/** POST /api/media/:id/people: tag this person in the photo. Answers the photo (201 when the tag is new, 200 when it was there). */
+export interface MediaTagRequest {
+  personId: string;
+}
+
 /** One photo in the family-wide list: the photo, and the people it shows (names, for display). */
 export interface MediaListItem extends MediaInfo {
   shows: RelPerson[];
@@ -91,6 +96,8 @@ export const MEDIA_ROUTES = [
   { method: 'GET', path: '/api/people/:id/photos', access: 'signed-in' },
   { method: 'POST', path: '/api/people/:id/photos', access: 'edit-person' },
   { method: 'DELETE', path: '/api/people/:id/photos/:mediaId', access: 'edit-person' },
+  /** Tag a person in any family photo (step 58a): the rule is that person's, whoever uploaded the photo. */
+  { method: 'POST', path: '/api/media/:id/people', access: 'edit-person' },
   { method: 'PATCH', path: '/api/media/:id', access: 'uploader-or-edit-person' },
   { method: 'DELETE', path: '/api/media/:id', access: 'admin-or-uploader' },
   /** :variant is `avatar` (192 px square) or `full` (at most 2400 px). One route, so every picture shares one rate-limit bucket. */

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The one way to set a profile photo from an avatar (step 41): the camera button's menu (upload a new photo, or choose one of the
-// person's own photos), where it appears, who sees it, and that every avatar updates afterwards without a reload.
+// person's own photos or, since step 58a, any family photo, tagging them first), where it appears, who sees it, and that every
+// avatar updates afterwards without a reload.
 import type { MediaListItem } from '@kinship/shared';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +16,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-const ITEM = (id: string): MediaListItem => ({
+const ITEM = (id: string, people: string[] = ['ben']): MediaListItem => ({
   id,
   mime: 'image/jpeg',
   width: 800,
@@ -23,7 +24,7 @@ const ITEM = (id: string): MediaListItem => ({
   takenOn: null,
   createdAt: '2026-01-01T00:00:00Z',
   uploadedBy: 'u-admin',
-  people: ['ben'],
+  people,
   permissions: { edit: true, delete: true },
   shows: [],
 });
@@ -33,6 +34,8 @@ function benRoutes(me = ADMIN, photoMediaId: string | null = null, extra: Record
   const detail = detailFor(me, 'ben');
   return haleRoutes(me, {
     'GET /api/people/ben': { status: 200, body: { ...detail, person: { ...detail.person, photoMediaId } } },
+    // Every family photo (the "All family photos" view): one photo of Ada, unless a test says otherwise.
+    'GET /api/media': { status: 200, body: { items: [ITEM('f1', ['ada'])], nextCursor: null } },
     ...extra,
   });
 }
@@ -65,17 +68,20 @@ describe('the camera button’s menu', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
-    ).toEqual(['Upload a new photo', expect.stringMatching(/^Choose from their photos/)]);
+    ).toEqual(['Upload a new photo', expect.stringMatching(/^Choose a photo/)]);
     await waitFor(() => expect(calls(fetchMock)).toContain('GET /api/media?person=ben'));
   });
 
-  it('greys out "Choose from their photos" with a hint when the person has no photos', async () => {
+  it('greys out "Choose a photo" with a hint only when the family has no photos at all', async () => {
     await openProfile(
-      benRoutes(ADMIN, null, { 'GET /api/media?person=ben': { status: 200, body: { items: [], nextCursor: null } } }),
+      benRoutes(ADMIN, null, {
+        'GET /api/media?person=ben': { status: 200, body: { items: [], nextCursor: null } },
+        'GET /api/media': { status: 200, body: { items: [], nextCursor: null } },
+      }),
     );
     const menu = openMenu();
-    const choose = within(menu).getByRole('menuitem', { name: /Choose from their photos/ });
-    await waitFor(() => expect(choose.textContent).toContain('There are no photos of Ben Hale yet.'));
+    const choose = within(menu).getByRole('menuitem', { name: /Choose a photo/ });
+    await waitFor(() => expect(choose.textContent).toContain('There are no family photos yet.'));
     expect(choose.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(choose);
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -91,7 +97,7 @@ describe('the camera button’s menu', () => {
     const menu = screen.getByRole('menu');
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Upload a new photo'));
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
-    expect(document.activeElement?.textContent).toMatch(/^Choose from their photos/);
+    expect(document.activeElement?.textContent).toMatch(/^Choose a photo/);
     fireEvent.keyDown(menu, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(button);
@@ -136,7 +142,7 @@ describe('Upload a new photo', () => {
   });
 });
 
-describe('Choose from their photos', () => {
+describe('Choose a photo', () => {
   const twoPages = (): Record<string, MockRoute> => ({
     'GET /api/media?person=ben': { status: 200, body: { items: [ITEM('p1'), ITEM('p2')], nextCursor: 'p2' } },
     'GET /api/media?person=ben&cursor=p2': { status: 200, body: { items: [ITEM('p3')], nextCursor: null } },
@@ -145,7 +151,7 @@ describe('Choose from their photos', () => {
   it('shows their photos (small variants), marks the current one, and loads more', async () => {
     const fetchMock = await openProfile(benRoutes(ADMIN, 'p2', twoPages()));
     const menu = openMenu('Change profile photo');
-    const choose = within(menu).getByRole('menuitem', { name: /Choose from their photos/ });
+    const choose = within(menu).getByRole('menuitem', { name: /Choose a photo/ });
     await waitFor(() => expect(choose.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(choose);
     const dialog = await screen.findByRole('dialog', { name: 'Choose a profile photo for Ben Hale' });
@@ -180,7 +186,7 @@ describe('Choose from their photos', () => {
     const loads = () => calls(fetchMock).filter((c) => c === 'GET /api/people/ben').length;
     const before = loads();
     const menu = openMenu('Change profile photo');
-    const choose = within(menu).getByRole('menuitem', { name: /Choose from their photos/ });
+    const choose = within(menu).getByRole('menuitem', { name: /Choose a photo/ });
     await waitFor(() => expect(choose.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(choose);
     const dialog = await screen.findByRole('dialog', { name: 'Choose a profile photo for Ben Hale' });
@@ -197,10 +203,64 @@ describe('Choose from their photos', () => {
     );
   });
 
+  it('"All family photos" tags them in a photo they are not in yet, then sets it (step 58a)', async () => {
+    const detail = detailFor(ADMIN, 'ben');
+    const fetchMock = await openProfile(
+      benRoutes(ADMIN, 'p2', {
+        ...twoPages(),
+        'POST /api/media/f1/people': { status: 201, body: ITEM('f1', ['ada', 'ben']) },
+        'PATCH /api/people/ben': {
+          status: 200,
+          body: { person: { ...detail.person, photoMediaId: 'f1' }, warnings: [] },
+        },
+      }),
+    );
+    const choose = within(openMenu('Change profile photo')).getByRole('menuitem', { name: /Choose a photo/ });
+    await waitFor(() => expect(choose.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(choose);
+    const dialog = await screen.findByRole('dialog', { name: 'Choose a profile photo for Ben Hale' });
+    // Their own photos come first; the other view is one choice away.
+    expect((within(dialog).getByRole('radio', { name: 'Photos of Ben Hale' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'All family photos' }));
+    const tile = await within(dialog).findByRole('button', {
+      name: 'Tag Ben Hale in photo 1 and use it as the profile photo',
+    });
+    fireEvent.click(tile);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const all = calls(fetchMock);
+    expect(all.indexOf('POST /api/media/f1/people')).toBeGreaterThan(-1);
+    expect(all.indexOf('POST /api/media/f1/people')).toBeLessThan(all.indexOf('PATCH /api/people/ben'));
+    const post = [...fetchMock.mock.calls].find(([input]) => String(input) === '/api/media/f1/people');
+    expect(JSON.parse(String(post![1]!.body))).toEqual({ personId: 'ben' });
+  });
+
+  it('opens on all family photos when the person is in none, and does not tag a photo they are already in', async () => {
+    const detail = detailFor(ADMIN, 'ben');
+    const fetchMock = await openProfile(
+      benRoutes(ADMIN, null, {
+        'GET /api/media?person=ben': { status: 200, body: { items: [], nextCursor: null } },
+        'GET /api/media': { status: 200, body: { items: [ITEM('f2', ['ada', 'ben'])], nextCursor: null } },
+        'PATCH /api/people/ben': {
+          status: 200,
+          body: { person: { ...detail.person, photoMediaId: 'f2' }, warnings: [] },
+        },
+      }),
+    );
+    const choose = within(openMenu()).getByRole('menuitem', { name: /Choose a photo/ });
+    await waitFor(() => expect(choose.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(choose);
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByRole('radio', { name: 'All family photos' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use photo 1 as the profile photo' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(calls(fetchMock)).toContain('PATCH /api/people/ben');
+    expect(calls(fetchMock).some((c) => c.startsWith('POST /api/media/'))).toBe(false);
+  });
+
   it('closes without a request when the current photo is picked', async () => {
     const fetchMock = await openProfile(benRoutes(ADMIN, 'p2', twoPages()));
     const menu = openMenu('Change profile photo');
-    const choose = within(menu).getByRole('menuitem', { name: /Choose from their photos/ });
+    const choose = within(menu).getByRole('menuitem', { name: /Choose a photo/ });
     await waitFor(() => expect(choose.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(choose);
     const dialog = await screen.findByRole('dialog');

@@ -13,16 +13,18 @@ interface PersonPickerProps {
   onChange: (person: Person | null) => void;
   /** People who cannot be chosen (for example the person the form is about). */
   excludeIds?: readonly string[];
+  /** Offer only the people this account may change (asked of the API, never guessed here). */
+  editableOnly?: boolean;
 }
 
 /** Search the tree by name and choose one person. A combobox: type, use the arrow keys, Enter to choose. */
-export function PersonPicker({ label, value, onChange, excludeIds = [] }: PersonPickerProps) {
+export function PersonPicker({ label, value, onChange, excludeIds = [], editableOnly = false }: PersonPickerProps) {
   const id = useId();
   const listId = `${id}-list`;
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const lookup = usePeopleLookup(text, { limit: 8, enabled: !value });
+  const lookup = usePeopleLookup(text, { limit: 8, enabled: !value, editable: editableOnly });
   const query = lookup.query;
   const options = lookup.items.filter((person) => !excludeIds.includes(person.id));
 

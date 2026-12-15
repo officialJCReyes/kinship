@@ -8,8 +8,10 @@ import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { ChangeEvent, FormEvent } from 'react';
 import * as api from '../api.js';
+import { useSession } from '../auth.js';
 import { ActionButton } from '../components/ActionButton.js';
 import { Dialog } from '../components/Dialog.js';
+import { PersonPicker } from '../components/PersonPicker.js';
 import { t } from '../i18n.js';
 import { formatDate, isValidDateText } from '../lib/dates.js';
 import { displayName } from '../lib/names.js';
@@ -205,6 +207,65 @@ export function TakenOnDialog({ uploaded, onClose }: { uploaded: Uploaded; onClo
 type Confirm = 'remove' | 'delete' | null;
 
 /**
+ * Tag someone in this photo (step 58a), or make it their profile photo (tag first when they are not in it yet). The picker offers
+ * only the people this account may change, as the API answers it; the API checks again (403 otherwise).
+ */
+function TagPersonDialog({
+  photo,
+  asProfile,
+  onBack,
+  onDone,
+}: {
+  photo: MediaInfo;
+  asProfile: boolean;
+  onBack: () => void;
+  onDone: (notice: string) => Promise<void>;
+}) {
+  const [chosen, setChosen] = useState<Person | null>(null);
+  const tag = useMutation({
+    mutationFn: async (person: Person) => {
+      if (!photo.people.includes(person.id)) await api.tagPhoto(photo.id, person.id);
+      if (asProfile) await api.updatePerson(person.id, { photoMediaId: photo.id });
+    },
+  });
+  const title = t(asProfile ? 'photo.tag.profileTitle' : 'photo.tag.title');
+  return (
+    <Dialog title={title} onClose={onBack}>
+      <form
+        className="stack"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!chosen) return;
+          const name = displayName(chosen);
+          tag.mutate(chosen, {
+            onSuccess: () =>
+              void onDone(asProfile ? t('photo.notice.profileSetFor', { name }) : t('photo.notice.tagged', { name })),
+          });
+        }}
+      >
+        <img className="photo-tag-thumb" src={photoUrl(photo.id, 'avatar')} alt="" />
+        <p className="muted">{t(asProfile ? 'photo.tag.profileHelp' : 'photo.tag.help')}</p>
+        <PersonPicker
+          label={t('photo.tag.person')}
+          value={chosen}
+          onChange={setChosen}
+          editableOnly
+          {...(asProfile ? {} : { excludeIds: photo.people })}
+        />
+        <PhotoError message={tag.isError ? photoErrorMessage(tag.error) : null} />
+        <div className="actions">
+          <ActionButton onClick={onBack}>{t('common.cancel')}</ActionButton>
+          <button className="button primary" type="submit" disabled={!chosen || tag.isPending}>
+            {tag.isPending ? t('common.saving') : t(asProfile ? 'photo.tag.profileSubmit' : 'photo.tag.submit')}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/**
  * One photo, full size, with what can be done to it. `person` is the person the actions are about (set as their profile photo,
  * remove it from them); without one (a photo of several people, opened from the Media page) only the date and Delete are offered.
  * `shows` names everyone in it, when the caller knows.
@@ -226,7 +287,11 @@ export function PhotoDialog({
 }) {
   const refresh = useRefreshPeople();
   const { notify } = useNotices();
+  const me = useSession(false).data?.user;
+  // Admins and Members may tag the people they may change; a User never (the picker would be empty).
+  const mayTag = me !== undefined && me.role !== 'user';
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [tagging, setTagging] = useState<'tag' | 'profile' | null>(null);
   const [text, setText] = useState(photo.takenOn ?? '');
   const [editing, setEditing] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -247,6 +312,12 @@ export function PhotoDialog({
     notify('success', notice);
     onClose();
   };
+
+  if (tagging) {
+    return (
+      <TagPersonDialog photo={photo} asProfile={tagging === 'profile'} onBack={() => setTagging(null)} onDone={done} />
+    );
+  }
 
   if (confirm) {
     const isDelete = confirm === 'delete';
@@ -343,6 +414,10 @@ export function PhotoDialog({
           ) : null}
           {person && canEditPerson ? (
             <ActionButton onClick={() => setConfirm('remove')}>{t('photo.removeFromPerson', { name })}</ActionButton>
+          ) : null}
+          {mayTag ? <ActionButton onClick={() => setTagging('tag')}>{t('photo.tag.open')}</ActionButton> : null}
+          {mayTag ? (
+            <ActionButton onClick={() => setTagging('profile')}>{t('photo.tag.profileOpen')}</ActionButton>
           ) : null}
           {photo.permissions.delete ? (
             <ActionButton danger onClick={() => setConfirm('delete')}>

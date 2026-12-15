@@ -216,6 +216,17 @@ describe('people: list and search', () => {
     expect((await as('user', 'GET', `/api/people?q=${encodeURIComponent('_')}`)).body?.items).toEqual([]);
   });
 
+  it('editable=true lists only the people the account may change (the photo tagging picker, step 58a)', async () => {
+    const editable = async (who: 'member' | 'unlinked' | 'user' | 'familyadmin', q = 'hale') =>
+      ids((await as(who, 'GET', `/api/people?q=${q}&editable=true`)).body?.items);
+    expect(await editable('member')).toEqual([f.person.marcus]);
+    expect(await editable('unlinked')).toEqual([]);
+    expect(await editable('user')).toEqual([]);
+    const all = ids((await as('familyadmin', 'GET', '/api/people?q=hale')).body?.items);
+    expect(await editable('familyadmin')).toEqual(all);
+    expect((await as('member', 'GET', '/api/people?editable=yes')).status).toBe(400);
+  });
+
   it('refuses a cursor that is not one, and caps the page size', async () => {
     expect((await as('user', 'GET', '/api/people?cursor=garbage')).body?.error).toBe('invalid_cursor');
     const big = await as('user', 'GET', '/api/people?limit=999');
