@@ -109,7 +109,8 @@ test('add a photo, its date, the profile photo; encrypted on disk; refuse bad fi
 
   // Open it, see it full size and its date, make it the profile photo.
   await page.getByRole('button', { name: 'Open photo 1 of 1' }).click();
-  const viewer = page.getByRole('dialog', { name: `Photo of Lena ${family}` });
+  // exact: the crop dialog that follows is "Crop the profile photo of Lena …", which holds the viewer's name.
+  const viewer = page.getByRole('dialog', { name: `Photo of Lena ${family}`, exact: true });
   await expect(viewer.locator('img.photo-full')).toHaveJSProperty('naturalWidth', 64);
   await expect(viewer.locator('.photo-dialog-facts')).toContainText('2019');
   await viewer.getByRole('button', { name: 'Set as profile photo' }).click();
