@@ -14,19 +14,21 @@
 #                     `gh release list` (needs the gh command and GH_TOKEN). ON_TAG=true makes it pick one older than the build.
 #   EXPECT_VERSION    the version the images under test must report (default: package.json of the checkout)
 #   UPGRADE_PORT      host port (default 18081); KEEP=1 leaves the stack running.
-#   REHEARSE          a seed version (0.3.0) to rehearse before that release is published: the "previous release" is then started
+#   REHEARSE          a seed version (0.4.0) to rehearse before that release is published: the "previous release" is then started
 #                     from THIS checkout's compose.yml and .env.example with local images (REHEARSE_IMAGE_TAG, default <image-tag>),
 #                     seeded with seed-<REHEARSE>.sh, and upgraded to <image-tag>. With the same images on both sides there is no
 #                     database change, so it proves the seed and everything after it, not a migration. From the repo root:
 #                       pnpm --filter @kinship/shared build     (the What's new check reads its built code)
 #                       docker build -f apps/api/Dockerfile -t ghcr.io/officialjcreyes/kinship-api:local .
 #                       docker build -f apps/web/Dockerfile -t ghcr.io/officialjcreyes/kinship-web:local .
-#                       REHEARSE=0.3.0 scripts/upgrade-test.sh local
+#                       REHEARSE=0.4.0 scripts/upgrade-test.sh local
 #
 # A seed may set, at its top level:
 #   SEED_FILE_KEY=1   the previous release stores photos: a FILE_ENCRYPTION_KEY is put in .env before it starts, and the same key
 #                     is kept for the upgraded stack (a second key would make every stored photo unreadable).
 #   SEED_PHOTOS=<n>   how many photos the seed leaves (default 0); the photo and file counts after the upgrade add it.
+#   SEED_CROPS=<n>    how many crops of a profile photo it leaves (default 0): one more file on disk each.
+#   SEED_MAIL_TEMPLATES=<n>  how many emails it leaves with their own wording (default 0).
 # A previous release without a key (0.2.1 and older) is first upgraded the way UPGRADE.md allows: the new images with NO key. That
 # start must be healthy, migrate, report the key missing and still serve the tree; the key is added afterwards.
 #
@@ -57,7 +59,7 @@ logs="$work/logs.txt"
 
 compose() { docker compose --project-name "$project" --project-directory "$work" "$@"; }
 # Signing in as the SuperAdmin on the build under test, with the two-step code when it asks for one (step 55). The release the
-# test starts from never asks, so the seeds' own sign-ins are unchanged.
+# test starts from asks too from 0.4.0 on: its seed enrols the SuperAdmin with the same helper.
 # shellcheck source=scripts/totp.sh
 . "$repo/scripts/totp.sh"
 step() { printf '\n== %s\n' "$*"; }
@@ -148,6 +150,8 @@ seed="$repo/scripts/upgrade-test/seed-${previous_version}.sh"
 # The seed's functions and its SEED_* settings, read before anything starts (SEED_FILE_KEY changes how the stack starts).
 SEED_FILE_KEY=0
 SEED_PHOTOS=0
+SEED_CROPS=0
+SEED_MAIL_TEMPLATES=0
 # shellcheck disable=SC1090
 . "$seed"
 seed_file_key=""
@@ -311,7 +315,7 @@ expect 0 "$(echo "$mail_json" | json "['queued']")" "queued email after the upgr
 expect None "$(echo "$mail_json" | json "['lastTest']")" "the last test email after the upgrade"
 expect 409 "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-KinShip-Request: 1' -H "Origin: ${base}" -b "$jar" "${base}/api/admin/mail/test")" "Send test to me with mail not set up"
 expect 0 "$(sql "select count(*) from mail_outbox")" "rows in the outbox"
-expect 0 "$(sql "select count(*) from mail_template_overrides")" "template overrides"
+expect "$SEED_MAIL_TEMPLATES" "$(sql "select count(*) from mail_template_overrides")" "template overrides (the seed's)"
 
 step "A photo uploaded after the upgrade is stored encrypted, served back, and carried by a backup"
 # A real 64x64 PNG made here (no picture from anywhere else goes in this repo).
@@ -329,7 +333,7 @@ upload_out="$(curl -s -w '\n%{http_code}' -X POST -H 'X-KinShip-Request: 1' -H "
 upload_code="${upload_out##*$'\n'}"; upload_body="${upload_out%$'\n'*}"
 expect 201 "$upload_code" "the upload after the upgrade ($upload_body)"
 photo_id="$(echo "$upload_body" | json "['photo']['id']")"
-expect "$(( (SEED_PHOTOS + 1) * 2 ))" "$(compose exec -T api sh -c 'find /var/lib/kinship/files/objects -type f | wc -l' | tr -d ' \r')" "files on disk after one more upload (full size and avatar of each photo)"
+expect "$(( (SEED_PHOTOS + 1) * 2 + SEED_CROPS ))" "$(compose exec -T api sh -c 'find /var/lib/kinship/files/objects -type f | wc -l' | tr -d ' \r')" "files on disk after one more upload (full size and avatar of each photo, and the seed's crops)"
 # The files folder belongs to the api's user, so look inside the container.
 if compose exec -T api sh -c 'grep -rlE "IHDR|PNG" /var/lib/kinship/files/objects' | grep . >/dev/null; then fail "a stored photo file is not encrypted"; fi
 curl -s -b "$jar" -o "$work/avatar.png" -w '%{http_code} %{content_type}\n' "${base}/api/media/${photo_id}/avatar" | grep '^200 image/png$' >/dev/null || fail "the avatar was not served as a PNG"
@@ -466,7 +470,7 @@ expect 200 "$(kinship_sign_in "$admin_email" "$admin_password" "$jar")" "sign-in
 expect "$((SEED_PHOTOS + 1))" "$(curl -s -b "$jar" "${base}/api/admin/files" | json "['photos']")" "photos after the restore"
 expect ready "$(curl -s -b "$jar" "${base}/api/admin/files" | json "['state']")" "the photo state after the restore"
 expect 0 "$(curl -s -b "$jar" "${base}/api/admin/mail" | json "['queued']")" "queued email after the restore"
-expect "$(( (SEED_PHOTOS + 1) * 2 ))" "$(compose exec -T api sh -c 'find /var/lib/kinship/files/objects -type f | wc -l' | tr -d ' \r')" "files on disk after the restore"
+expect "$(( (SEED_PHOTOS + 1) * 2 + SEED_CROPS ))" "$(compose exec -T api sh -c 'find /var/lib/kinship/files/objects -type f | wc -l' | tr -d ' \r')" "files on disk after the restore"
 curl -s -b "$jar" -o "$work/avatar-restored.png" "${base}/api/media/${photo_id}/avatar"
 expect "$avatar_sum" "$(openssl dgst -sha256 "$work/avatar-restored.png" | awk '{print $NF}')" "the avatar's bytes after the restore"
 
