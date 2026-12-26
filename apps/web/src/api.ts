@@ -31,6 +31,9 @@ import type {
   AddPartnerRequest,
   LinkableChildrenResponse,
   LinkUnionChildrenResponse,
+  ReplacementPreview,
+  ReplacementRequest,
+  ReplacementResponse,
   PartnerResponse,
   AddSiblingRequest,
   SiblingResponse,
@@ -771,6 +774,28 @@ export async function linkUnionChildren(unionId: string, childIds: string[]): Pr
   const reply = await send('POST', path, { childIds });
   if (!succeeded(reply)) fail(path, reply);
   return reply.body as LinkUnionChildrenResponse;
+}
+
+/** GET /api/people/:id/replacement: what making this unknown parent a person on the tree would change. Saves nothing. */
+export async function fetchReplacement(
+  placeholderId: string,
+  choice: { personId: string; unionId?: string | null },
+  signal?: AbortSignal,
+): Promise<ReplacementPreview> {
+  const query = new URLSearchParams({ personId: choice.personId });
+  if (choice.unionId) query.set('unionId', choice.unionId);
+  const path = `/api/people/${encodeURIComponent(placeholderId)}/replacement?${query.toString()}`;
+  const reply = await send('GET', path, undefined, signal);
+  if (reply.status !== 200) fail(path, reply);
+  return reply.body as ReplacementPreview;
+}
+
+/** POST /api/people/:id/replacement: the children move to that person and the unknown parent is gone. */
+export async function replaceParent(placeholderId: string, body: ReplacementRequest): Promise<ReplacementResponse> {
+  const path = `/api/people/${encodeURIComponent(placeholderId)}/replacement`;
+  const reply = await send('POST', path, body);
+  if (!succeeded(reply)) fail(path, reply);
+  return reply.body as ReplacementResponse;
 }
 
 export async function removeParent(childId: string, parentId: string): Promise<ParentageResponse> {

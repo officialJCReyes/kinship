@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Journey 3: Add relative as an admin. One family is built step by step through the screens, so the
 // tests run in order and share it.
-import { createChild, createPerson } from '../support/api.js';
+import { createChild, createPerson, createUnion } from '../support/api.js';
 import type { Made } from '../support/api.js';
 import { surname } from '../support/data.js';
 import { expect, test } from '../support/fixtures.js';
@@ -156,4 +156,60 @@ test('children entered under one parent first are linked to the second parent (A
   const full = page.getByRole('list', { name: 'Full siblings' });
   await expect(full.getByRole('link', { name: new RegExp(`${as('Tess')}.*Sister`) })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Step relatives' })).toHaveCount(0);
+});
+
+test('an unknown pair turns out to be a couple on the tree already (ADR 0048), at phone width', async ({
+  adminPage: page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const kin = surname('Hale');
+  const as = (given: string) => `${given} ${kin}`;
+  const walter = await createPerson(page.request, { givenName: 'Walter', surname: kin, gender: 'male', birth: '1930' });
+  const rosa = await createPerson(page.request, { givenName: 'Rosa', surname: kin, gender: 'female', birth: '1932' });
+  await createUnion(page.request, walter.id, rosa.id, 'married', '1955');
+  const peter = await createPerson(page.request, { givenName: 'Peter', surname: kin, gender: 'male', birth: '1960' });
+
+  // A brother for someone with no parents: that is what makes the unknown pair.
+  await page.goto(`/people/${peter.id}`);
+  await page.getByRole('button', { name: 'Add relative' }).click();
+  await page.getByRole('button', { name: 'Add brother' }).click();
+  const add = page.getByRole('dialog', { name: `Add brother to ${as('Peter')}` });
+  await add.getByLabel('Given (and middle) name').fill('Otto');
+  await add.getByLabel('Surname', { exact: true }).fill(kin);
+  await add.getByRole('button', { name: 'Save' }).click();
+  await expect(add).toBeHidden();
+
+  await page.getByRole('button', { name: 'Unknown mother: this is someone on the tree' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Who is this? Unknown mother' });
+  const replace = dialog.getByRole('button', { name: 'Replace' });
+  await dialog.getByRole('combobox', { name: 'Find them by name' }).fill(as('Rosa'));
+  await dialog.getByRole('option', { name: new RegExp(as('Rosa')) }).click();
+  // Rosa has a husband: is he the father? Nothing is assumed.
+  const other = dialog.getByRole('group', { name: 'Who is the other parent?' });
+  await expect(other.getByRole('radio', { name: 'Leave as Unknown father' })).not.toBeChecked();
+  await expect(replace).toBeDisabled();
+  await other.getByRole('radio', { name: new RegExp(as('Walter')) }).check();
+  const summary = dialog.getByTestId('replacement-summary');
+  await expect(summary).toContainText(`The other parent is ${as('Walter')}`);
+  await expect(summary).toContainText('are removed from the tree');
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth), { message: 'no sideways scrolling' })
+    .toBeLessThanOrEqual(360);
+  await replace.click();
+  await expect(dialog).toBeHidden();
+
+  // Still on Peter's page, with his real parents; the unknown pair is gone.
+  await expect(page.getByRole('heading', { name: as('Peter'), level: 1 })).toBeVisible();
+  const parents = page.getByRole('heading', { name: 'Parents' }).locator('..');
+  await expect(parents.getByRole('link', { name: new RegExp(as('Walter')) })).toBeVisible();
+  await expect(parents.getByRole('link', { name: new RegExp(as('Rosa')) })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Unknown/ })).toHaveCount(0);
+
+  // Both brothers are in the marriage that was there before, and it is still the only one.
+  await page.goto(`/people/${rosa.id}`);
+  const card = page.getByRole('article', { name: `Relationship with ${as('Walter')}` });
+  await expect(card.getByText('Married', { exact: true })).toBeVisible();
+  await expect(card.getByRole('link', { name: new RegExp(`${as('Peter')}.*Son`) })).toBeVisible();
+  await expect(card.getByRole('link', { name: new RegExp(`${as('Otto')}.*Son`) })).toBeVisible();
+  await expect(page.getByRole('article', { name: /^Relationship with/ })).toHaveCount(1);
 });

@@ -1,6 +1,6 @@
 # 0048. Replacing an unknown parent with someone on the tree
 
-- Status: **Accepted** (step 60, #263; decision 19 of the 0.4.0 plan and the step 60 plan). 60a, the API, is built; the dialog is 60b.
+- Status: **Accepted** (step 60, #263; decision 19 of the 0.4.0 plan and the step 60 plan). 60a is the API, 60b the dialog.
 - Date: 2026-12-26
 - Amends: [0019 Placeholder parents](0019-placeholder-parents.md)
 - Builds on: [0007 Adoptive and birth parents](0007-adoption-parentage.md), [0039 Linking existing children](0039-link-existing-children.md)
@@ -42,6 +42,13 @@ warning, as everywhere.
 happened, or the `refusal`. A separate calculation would have to repeat the database's rules and could drift from them. The cost is
 that a preview briefly takes the same locks as a change; it is an admin's click, not a listing.
 `POST /api/people/:id/replacement { personId, unionId? }` makes the change.
+
+### The dialog
+"This is someone on the tree" is on the unknown parent's panel and profile, and beside them in a child's Parents list. The admin finds
+the person by name and reads what will change, from the preview, before "Replace" can be pressed. When the person has relationships
+that could be joined, "Who is the other parent?" is asked with nothing chosen beforehand; "Leave as Unknown father" is one of the
+answers, except when one of several relationships has to be named. The children and partners of the unknown parent are left out of
+the search. The preview is never kept: it is asked for again each time.
 
 ### Two requests at once
 The parentage lock (the advisory lock `kinship_check_parentage` takes for every parent link) is taken before anything is read, and
