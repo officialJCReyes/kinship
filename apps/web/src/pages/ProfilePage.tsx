@@ -12,7 +12,7 @@ import type {
 } from '@kinship/shared';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import * as api from '../api.js';
 import { useSession } from '../auth.js';
 import { ActionButton } from '../components/ActionButton.js';
@@ -43,6 +43,7 @@ import { useSetLineage } from '../people/lineage.js';
 import { EditPersonDialog } from '../people/PersonDialogs.js';
 import { useFamilyAround, usePersonDetail, useRefreshPeople } from '../people/queries.js';
 import { DeletePersonDialog, DeleteUnionDialog, EditUnionDialog } from '../people/RelationshipDialogs.js';
+import { ReplaceParentDialog } from '../people/ReplaceParent.js';
 import { useMutation } from '@tanstack/react-query';
 import { initials } from '../tree/family.js';
 import { PhotosCard } from '../people/photos.js';
@@ -51,6 +52,8 @@ import { ProfilePhotoControl } from '../people/ProfilePhotoControl.js';
 type Open =
   | { kind: 'edit' }
   | { kind: 'nameParent'; parent: Person }
+  | { kind: 'replace' }
+  | { kind: 'replaceParent'; parent: Person }
   | { kind: 'add' }
   | { kind: 'delete' }
   | { kind: 'editUnion'; union: UnionWithChildren }
@@ -138,6 +141,7 @@ function ProfileView({ detail, tree, me }: { detail: PersonDetail; tree: TreeRes
   const bothTree = mergeTrees(tree, other.data);
   const people = peopleById(bothTree);
   const setLineage = useSetLineage();
+  const navigate = useNavigate();
   const admin = isAdmin(me);
   const close = () => setOpen(null);
   const nameOf = (id: string) => {
@@ -213,6 +217,9 @@ function ProfileView({ detail, tree, me }: { detail: PersonDetail; tree: TreeRes
             <ActionButton disabledReason={editReason} onClick={() => setOpen({ kind: 'edit' })}>
               {person.isPlaceholder ? t('person.addDetails') : t('profile.edit')}
             </ActionButton>
+            {admin && person.isPlaceholder ? (
+              <ActionButton onClick={() => setOpen({ kind: 'replace' })}>{t('replaceParent.action')}</ActionButton>
+            ) : null}
             {person.isPlaceholder ? null : (
               <ActionButton disabledReason={addReason} onClick={() => setOpen({ kind: 'add' })}>
                 {t('profile.addRelative')}
@@ -296,9 +303,18 @@ function ProfileView({ detail, tree, me }: { detail: PersonDetail; tree: TreeRes
                 <li key={parent.id}>
                   <PersonLink person={parent} label={parentLabel(kind, adoptedPerson, parent.gender)} />{' '}
                   {admin && parent.isPlaceholder ? (
-                    <ActionButton small onClick={() => setOpen({ kind: 'nameParent', parent })}>
-                      {t('person.addDetails')}
-                    </ActionButton>
+                    <>
+                      <ActionButton small onClick={() => setOpen({ kind: 'nameParent', parent })}>
+                        {t('person.addDetails')}
+                      </ActionButton>{' '}
+                      <ActionButton
+                        small
+                        aria-label={t('replaceParent.actionLabel', { name: displayName(parent) })}
+                        onClick={() => setOpen({ kind: 'replaceParent', parent })}
+                      >
+                        {t('replaceParent.action')}
+                      </ActionButton>
+                    </>
                   ) : null}{' '}
                   {admin ? (
                     <ActionButton small onClick={() => setOpen({ kind: 'removeParent', parent })}>
@@ -543,6 +559,14 @@ function ProfileView({ detail, tree, me }: { detail: PersonDetail; tree: TreeRes
       {open?.kind === 'deleteLabel' ? <DeleteLabelDialog person={person} entry={open.entry} onClose={close} /> : null}
       {open?.kind === 'edit' ? <EditPersonDialog person={person} onClose={close} /> : null}
       {open?.kind === 'nameParent' ? <EditPersonDialog person={open.parent} onClose={close} /> : null}
+      {open?.kind === 'replace' ? (
+        <ReplaceParentDialog
+          placeholder={person}
+          onClose={close}
+          onReplaced={(real) => void navigate(`/people/${real.id}`)}
+        />
+      ) : null}
+      {open?.kind === 'replaceParent' ? <ReplaceParentDialog placeholder={open.parent} onClose={close} /> : null}
       {open?.kind === 'add' ? <AddRelativeDialog detail={detail} tree={bothTree} me={me} onClose={close} /> : null}
       {open?.kind === 'editLink' ? (
         <EditLinkDialog

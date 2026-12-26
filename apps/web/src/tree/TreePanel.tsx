@@ -15,6 +15,7 @@ import { AddRelativeDialog } from '../people/AddRelative.js';
 import { canEditUnion, isAdmin } from '../people/permissions.js';
 import { EditPersonDialog } from '../people/PersonDialogs.js';
 import { useFamilyAround, usePersonDetail } from '../people/queries.js';
+import { ReplaceParentDialog } from '../people/ReplaceParent.js';
 import { EditUnionDialog } from '../people/RelationshipDialogs.js';
 import { ProfilePhotoControl } from '../people/ProfilePhotoControl.js';
 import { Avatar } from '../components/Avatar.js';
@@ -41,7 +42,8 @@ function Fact({ line, className }: { line: FactLine | null; className: string })
   );
 }
 
-type Open = { kind: 'edit' } | { kind: 'add' } | { kind: 'union'; union: UnionWithChildren } | null;
+type Open =
+  { kind: 'edit' } | { kind: 'replace' } | { kind: 'add' } | { kind: 'union'; union: UnionWithChildren } | null;
 
 /** The person panel on the left of the chart: who is selected, what you can do, and their partners. */
 export function TreePanel({
@@ -164,7 +166,16 @@ export function TreePanel({
             </div>
           ) : null}
           {person.isPlaceholder ? (
-            <p className="muted">{t('person.placeholderNote')}</p>
+            <>
+              <p className="muted">{t('person.placeholderNote')}</p>
+              {admin ? (
+                <div className="actions">
+                  <ActionButton small onClick={() => setOpen({ kind: 'replace' })}>
+                    {t('replaceParent.action')}
+                  </ActionButton>
+                </div>
+              ) : null}
+            </>
           ) : (
             <>
               <div className="pills">
@@ -272,6 +283,13 @@ export function TreePanel({
             </p>
           ) : null}
           {open?.kind === 'edit' ? <EditPersonDialog person={person} onClose={close} /> : null}
+          {open?.kind === 'replace' ? (
+            <ReplaceParentDialog
+              placeholder={person}
+              onClose={close}
+              onReplaced={(real) => void navigate(`/tree/${real.id}`)}
+            />
+          ) : null}
           {open?.kind === 'add' && d && around.data ? (
             <AddRelativeDialog detail={d} tree={around.data} me={me} onClose={close} />
           ) : null}

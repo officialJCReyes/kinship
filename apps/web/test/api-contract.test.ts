@@ -42,6 +42,8 @@ describe('the web API client and the shared route table', () => {
     await api.addPartner('p1', { partnerId: 'p2', union: { status: 'married' }, linkChildren: ['c1'] });
     await api.fetchLinkableChildren('p1', { partner: 'p2', exclude: 'c1' });
     await api.linkUnionChildren('u1', ['c1']);
+    await api.fetchReplacement('p1', { personId: 'p2', unionId: 'u1' });
+    await api.replaceParent('p1', { personId: 'p2' });
     await api.createUnion({ partnerIds: ['a', 'b'], status: 'married' });
     await api.updateUnion('u1', { status: 'divorced' });
     await api.deleteUnion('u1');
@@ -52,7 +54,7 @@ describe('the web API client and the shared route table', () => {
     await api.revokeLink('l1').catch(() => undefined);
     await api.createSetPasswordLink('u1').catch(() => undefined);
 
-    expect(seen).toHaveLength(21);
+    expect(seen).toHaveLength(23);
     for (const call of seen) {
       expect(
         [...PEOPLE_ROUTES, ...ACCOUNT_ROUTES].some((route) => matches(route, call.method, call.path)),
