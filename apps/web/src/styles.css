@@ -3317,6 +3317,31 @@ a.email-list-item:hover {
   margin-bottom: 8px;
 }
 
+/* Where a photo was taken (step 59b). */
+.photo-location {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.photo-location legend {
+  padding: 0 4px;
+  font-weight: 700;
+}
+
+.photo-location p {
+  margin: 0;
+}
+
+.photo-location-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
 .photo-dialog .actions.wrap {
   flex-wrap: wrap;
 }

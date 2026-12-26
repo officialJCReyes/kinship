@@ -2,7 +2,7 @@
 //
 // Photos on a profile (ADR 0034): the Photos card, the viewer (date taken, set as profile photo, remove, delete), the choice of a
 // file. The camera on the avatar is ProfilePhotoControl.tsx, which uses the same upload. Every file goes to the API, which decides what it is and strips what it carries.
-import type { MediaInfo, Person, RelPerson } from '@kinship/shared';
+import type { MediaInfo, Person, PhotoUploadResponse, RelPerson } from '@kinship/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -20,6 +20,7 @@ import { useNotices } from '../notices.js';
 import { useOpenCrop } from './crop.js';
 import type { CropTarget } from './crop.js';
 import { PhotoActions } from './PhotoActions.js';
+import { KeepLocationField, PhotoLocationLine, useRemoveLocation } from './photoLocation.js';
 import { peopleKey, useRefreshPeople } from './queries.js';
 
 export function usePersonPhotos(personId: string) {
@@ -37,10 +38,9 @@ export function PhotoError({ message }: { message: string | null }) {
   ) : null;
 }
 
-/** What was just uploaded, waiting for its date taken to be confirmed. */
-interface Uploaded {
-  photo: MediaInfo;
-  suggestedTakenOn: string | null;
+/** What was just uploaded, and to whom, waiting for its date taken and its location to be confirmed. */
+interface Uploaded extends PhotoUploadResponse {
+  person: Person;
 }
 
 /**
@@ -56,7 +56,7 @@ export function usePhotoUpload(person: Person, { asProfile }: { asProfile: boole
     mutationFn: async (file: File): Promise<Uploaded> => {
       const result = await api.uploadPhoto(person.id, file);
       if (asProfile) await api.updatePerson(person.id, { photoMediaId: result.photo.id });
-      return result;
+      return { ...result, person };
     },
   });
   const pick = (file: File | undefined) => {
@@ -174,12 +174,25 @@ function useSaveTakenOn(photo: MediaInfo) {
   });
 }
 
-/** Right after an upload: the photo is saved; this asks for the date taken, with what the picture itself said filled in. */
+/**
+ * Right after an upload: the photo is saved; this asks for the date taken, with what the picture itself said filled in, and, when
+ * the picture says where it was taken, whether to keep that (step 59, off until ticked).
+ */
 export function TakenOnDialog({ uploaded, onClose }: { uploaded: Uploaded; onClose: () => void }) {
-  const { photo, suggestedTakenOn } = uploaded;
+  const { photo, person, suggestedTakenOn, suggestedLocation, locationWithheld } = uploaded;
+  const name = displayName(person);
   const [text, setText] = useState(suggestedTakenOn ?? '');
   const [submitted, setSubmitted] = useState(false);
-  const save = useSaveTakenOn(photo);
+  const [location, setLocation] = useState({ keep: false, exact: false });
+  const refresh = useRefreshPeople();
+  const save = useMutation({
+    mutationFn: async (takenOn: string | null) => {
+      await api.updateMedia(photo.id, { takenOn });
+      if (suggestedLocation && location.keep)
+        await api.savePhotoLocation(photo.id, { ...suggestedLocation, exact: location.exact });
+    },
+    onSuccess: () => refresh(),
+  });
   const typed = text.trim();
   const invalid = typed !== '' && !isValidDateText(typed);
   const onSubmit = (event: FormEvent) => {
@@ -194,11 +207,22 @@ export function TakenOnDialog({ uploaded, onClose }: { uploaded: Uploaded; onClo
         <img className="photo-full" src={photoUrl(photo.id, 'full')} alt="" />
         <p>{t('photo.added.body')}</p>
         <TakenOnField value={text} onChange={setText} invalid={invalid && submitted} suggested={suggestedTakenOn} />
+        {suggestedLocation ? (
+          <KeepLocationField
+            place={suggestedLocation}
+            livingName={person.deceased ? null : name}
+            value={location}
+            onChange={setLocation}
+          />
+        ) : null}
+        {locationWithheld ? <p className="muted small">{t('photo.location.withheld', { name })}</p> : null}
         <PhotoError message={save.isError ? photoErrorMessage(save.error) : null} />
         <div className="actions">
-          <ActionButton onClick={onClose}>{t('photo.takenOn.skip')}</ActionButton>
+          <ActionButton onClick={onClose}>
+            {t(suggestedLocation ? 'photo.added.skip' : 'photo.takenOn.skip')}
+          </ActionButton>
           <button className="button primary" type="submit" disabled={save.isPending}>
-            {save.isPending ? t('common.saving') : t('photo.takenOn.save')}
+            {save.isPending ? t('common.saving') : t(suggestedLocation ? 'common.save' : 'photo.takenOn.save')}
           </button>
         </div>
       </form>
@@ -206,7 +230,7 @@ export function TakenOnDialog({ uploaded, onClose }: { uploaded: Uploaded; onClo
   );
 }
 
-type Confirm = 'remove' | 'delete' | null;
+type Confirm = 'remove' | 'delete' | 'location' | null;
 
 /**
  * Tag someone in this photo (step 58a), or make it their profile photo (tag first when they are not in it yet). The picker offers
@@ -311,6 +335,7 @@ export function PhotoDialog({
   });
   const remove = useMutation({ mutationFn: () => api.removePhotoFromPerson(person?.id ?? '', photo.id) });
   const destroy = useMutation({ mutationFn: () => api.deleteMedia(photo.id) });
+  const forget = useRemoveLocation(photo.id);
   const failure = [setProfile, remove, destroy, save].find((m) => m.isError)?.error;
 
   const done = async (notice: string, crop?: CropTarget) => {
@@ -324,6 +349,32 @@ export function PhotoDialog({
   if (tagging) {
     return (
       <TagPersonDialog photo={photo} asProfile={tagging === 'profile'} onBack={() => setTagging(null)} onDone={done} />
+    );
+  }
+
+  if (confirm === 'location') {
+    return (
+      <Dialog title={t('photo.location.remove.title')} onClose={onClose}>
+        <p>{t('photo.location.remove.body')}</p>
+        <PhotoError message={forget.isError ? photoErrorMessage(forget.error) : null} />
+        <div className="actions">
+          <ActionButton onClick={() => setConfirm(null)}>{t('common.cancel')}</ActionButton>
+          <ActionButton
+            danger
+            disabled={forget.isPending}
+            onClick={() =>
+              forget.mutate(undefined, {
+                onSuccess: () => {
+                  notify('success', t('photo.location.removed'));
+                  setConfirm(null);
+                },
+              })
+            }
+          >
+            {t('photo.location.remove.submit')}
+          </ActionButton>
+        </div>
+      </Dialog>
     );
   }
 
@@ -397,6 +448,7 @@ export function PhotoDialog({
               ) : null}
             </div>
           )}
+          <PhotoLocationLine photo={photo} onRemove={() => setConfirm('location')} />
           {shows && shows.length > 0 ? (
             <div>
               <strong>{t('media.shows')}: </strong>

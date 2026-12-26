@@ -53,6 +53,10 @@ export function photoErrorMessage(error: unknown): string {
       return t('error.invalid_crop');
     case 'photo_changed':
       return t('error.photo_changed');
+    case 'invalid_location':
+      return t('error.invalid_location');
+    case 'location_not_allowed':
+      return t('error.location_not_allowed');
     case 'files_unavailable': {
       const reason = error.details.reason;
       return t(

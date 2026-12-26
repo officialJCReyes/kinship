@@ -83,7 +83,10 @@ describe('the web API client and the shared route table', () => {
     await api.removePhotoFromPerson('p1', 'm1');
     await api.updateMedia('m1', { takenOn: '2019' });
     await api.deleteMedia('m1');
-    expect(seen).toHaveLength(6);
+    await api.fetchPhotoLocation('m1');
+    await api.savePhotoLocation('m1', { latitude: 40.45, longitude: -79.98, exact: false });
+    await api.removePhotoLocation('m1');
+    expect(seen).toHaveLength(9);
     for (const call of seen) {
       expect(
         MEDIA_ROUTES.some((route) => matches(route, call.method, call.path)),
