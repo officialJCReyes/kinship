@@ -3,6 +3,8 @@
 - Status: **Accepted** (decisions by JC, 2026-11-18, after the step 22 phase 1 report)
 - Date: 2026-11-18
 - Builds on: [0005 People and relationships](0005-people-and-relationships.md), [0007 Adoption](0007-adoption-parentage.md), [0014 Backups](0014-backup-and-owner-access.md), [0016 Upgrade test](0016-upgrade-test.md), [0018 Scope audit](0018-scope-audit-0.2.md)
+- Amended by: [0048 Replace an unknown parent](0048-replace-unknown-parent.md) (step 60: a placeholder can turn out to be someone on the tree;
+  taking the last child off an unknown pair removes the pair; a placeholder gets no siblings)
 - Migration: `0015_placeholder_people.sql`. It is the only migration of this step; linking an account to a person (#8) is 0016 in the next step. No test or safety-copy name may assume 0015 is the last one.
 
 ## Context

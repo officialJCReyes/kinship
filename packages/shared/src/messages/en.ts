@@ -902,6 +902,9 @@ export const en = {
   'error.sibling_needs_parent':
     'This person has no parents of that kind recorded, so a brother or sister cannot be added that way.',
   'error.placeholder_needs_name': 'Give this person a given name and a surname to make them an ordinary person.',
+  'error.not_a_placeholder': 'This person is not an unknown parent any more, so they cannot be replaced.',
+  'error.placeholder_has_parents':
+    'This unknown parent has parents of their own on the tree. Add their details instead of replacing them.',
   'error.child_not_linkable':
     'One of the children chosen no longer hangs from that parent alone, so they cannot be linked this way. Nothing was saved.',
   'error.union_ambiguous': 'These two people have more than one relationship. Choose which one the child belongs to.',
