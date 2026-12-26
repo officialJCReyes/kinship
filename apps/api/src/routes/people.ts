@@ -16,6 +16,9 @@ import type {
   PartnerResponse,
   SiblingResponse,
   LinkableChildrenResponse,
+  ReplacementPreview,
+  ReplacementRequest,
+  ReplacementResponse,
   LinkKind,
   UpdateParentLinkRequest,
   ChildResponse,
@@ -37,6 +40,7 @@ import { canAddChildUnder, canEditPerson, isAdmin } from '../people/actor.js';
 import type { Actor } from '../people/actor.js';
 import { parseDateInput } from '../people/dates.js';
 import { linkableChildren, linkChildrenToUnion } from '../people/link-children.js';
+import { previewReplacement, replacePlaceholder } from '../people/replace-placeholder.js';
 import { withActor } from '../people/run.js';
 import { cleanName, cleanOptionalName } from '../people/names.js';
 import {
@@ -435,7 +439,9 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
       if (!isUuid(id)) throw notFound('person_not_found');
       const result = await run(request, async (trx, actor) => {
         if (!isAdmin(actor)) throw forbidden();
-        if (!(await getPerson(trx, id))) throw notFound('person_not_found');
+        // An unknown parent gets no brothers or sisters (they would bring unknown grandparents with them), as in /parents.
+        const self = await getPerson(trx, id);
+        if (!self || self.is_placeholder) throw notFound('person_not_found');
         const kind: LinkKind = body.kind ?? 'birth';
         const link = parseDateInput(body.link ?? null);
         const values = parsePersonInput(body.sibling);
@@ -615,7 +621,7 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
       if (linkChildren.some((c) => !isUuid(c))) throw notFound('person_not_found');
       const result = await run(request, async (trx, actor) => {
         if (!isAdmin(actor)) throw forbidden();
-        // A placeholder ("Unknown father") is never paired with a real person here, on either side (out of scope, #263).
+        // A placeholder ("Unknown father") is never paired with a real person here, on either side: replacing one is /replacement.
         const self = await getPerson(trx, id);
         if (!self || self.is_placeholder) throw notFound('person_not_found');
         let partner: PersonRow | undefined;
@@ -672,6 +678,69 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
     },
   );
 
+  // --- an unknown parent is someone on the tree (admins; ADR 0048) --------------------
+  app.get(
+    '/api/people/:id/replacement',
+    {
+      config: limit,
+      schema: {
+        params: uuidParam('id'),
+        querystring: {
+          type: 'object',
+          required: ['personId'],
+          additionalProperties: false,
+          properties: { personId: { type: 'string', maxLength: 64 }, unionId: { type: 'string', maxLength: 64 } },
+        },
+      },
+    },
+    async (request): Promise<ReplacementPreview> => {
+      const { id } = request.params as { id: string };
+      const query = request.query as ReplacementRequest;
+      checkReplacementIds(id, query);
+      return previewReplacement(
+        (fn) =>
+          run(request, async (trx, actor) => {
+            if (!isAdmin(actor)) throw forbidden();
+            return fn(trx, actor);
+          }),
+        id,
+        query.personId,
+        query.unionId,
+      );
+    },
+  );
+
+  app.post(
+    '/api/people/:id/replacement',
+    {
+      config: limit,
+      schema: {
+        params: uuidParam('id'),
+        body: {
+          type: 'object',
+          required: ['personId'],
+          additionalProperties: false,
+          properties: { personId: { type: 'string', maxLength: 64 }, unionId: { type: 'string', maxLength: 64 } },
+        },
+      },
+    },
+    async (request): Promise<ReplacementResponse> => {
+      const { id } = request.params as { id: string };
+      const body = request.body as ReplacementRequest;
+      checkReplacementIds(id, body);
+      return run(request, async (trx, actor) => {
+        if (!isAdmin(actor)) throw forbidden();
+        const done = await replacePlaceholder(trx, actor, id, body.personId, body.unionId);
+        return {
+          person: toPerson(done.person),
+          children: done.children,
+          removed: done.removed.map(toPerson),
+          warnings: done.warnings,
+        };
+      });
+    },
+  );
+
   // --- remove one parent --------------------------------------------------------
   app.delete(
     '/api/people/:id/parents/:parentId',
@@ -701,6 +770,7 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
           if (existing.parent_id !== null) {
             if (existing.parent_id !== parentId) continue;
             await trx.deleteFrom('person_parents').where('child_id', '=', childId).where('kind', '=', kind).execute();
+            await removeOrphanPlaceholders(trx); // an unknown parent nobody hangs from any more goes too
             return { parentage: null, warnings: [] };
           }
           const union = await getUnion(trx, existing.union_id as string);
@@ -710,6 +780,7 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
           const otherParents = other ? await parentsOfRow(trx, other) : [];
           if (otherParents.includes(remaining)) {
             await trx.deleteFrom('person_parents').where('child_id', '=', childId).where('kind', '=', kind).execute();
+            await removeOrphanPlaceholders(trx); // an unknown parent nobody hangs from any more goes too
             return { parentage: null, warnings: [] };
           }
           await trx
@@ -718,6 +789,7 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
             .where('child_id', '=', childId)
             .where('kind', '=', kind)
             .execute();
+          await removeOrphanPlaceholders(trx);
           return { parentage: toParentage({ ...existing, union_id: null, parent_id: remaining }), warnings: [] };
         }
         throw notFound('parent_not_found');
@@ -766,6 +838,11 @@ export function registerPeopleRoutes(app: FastifyInstance, limit: RouteLimit, fi
       });
     },
   );
+}
+
+function checkReplacementIds(id: string, { personId, unionId }: ReplacementRequest): void {
+  if (!isUuid(id) || !isUuid(personId)) throw notFound('person_not_found');
+  if (unionId !== undefined && !isUuid(unionId)) throw notFound('union_not_found');
 }
 
 /** At most 50 distinct children, as POST /api/unions/:id/children. */

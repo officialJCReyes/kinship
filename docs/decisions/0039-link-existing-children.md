@@ -73,4 +73,4 @@ partner from the youngest generation 11.1 ms (medians of seven, on the developme
   they cover.
 - A placeholder ("Unknown father" or "Unknown mother") as a partner or second parent of a real person is out of scope
   (ADR 0019 unchanged; `POST /api/people/:id/partners` answers 404 for a placeholder on either side); replacing a
-  placeholder with a real person is #263.
+  placeholder with a real person is #263, decided in [0048](0048-replace-unknown-parent.md).

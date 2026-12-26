@@ -108,6 +108,30 @@ describe('adding a brother or sister to someone with no parents', () => {
     expect((await placeholdersOf()).length).toBe(before);
   });
 
+  it('an unknown parent gets no brother or sister: that would add unknown grandparents', async () => {
+    const lone = await insertPersonRow(t.owner, 'Ezra', 'Hale', {});
+    const made = await as('superadmin', 'POST', `/api/people/${lone}/siblings`, sibling('Miriam'));
+    const before = (await placeholdersOf()).length;
+    const res = await as('superadmin', 'POST', `/api/people/${made.body.placeholders[0].id}/siblings`, sibling('Nope'));
+    expect([res.status, res.body.error]).toEqual([404, 'person_not_found']);
+    expect((await placeholdersOf()).length).toBe(before);
+  });
+
+  it('taking the last child off an unknown pair removes the pair; before that it stays', async () => {
+    const lone = await insertPersonRow(t.owner, 'Hugo', 'Hale', {});
+    const made = await as('superadmin', 'POST', `/api/people/${lone}/siblings`, sibling('Ida'));
+    const ids = (made.body.placeholders as Json[]).map((x) => x.id as string);
+    const left = async () => (await placeholdersOf()).filter((x) => ids.includes(x.id)).length;
+    const remove = async (child: string, parent: string) =>
+      expect((await as('superadmin', 'DELETE', `/api/people/${child}/parents/${parent}`)).status).toBe(200);
+    for (const parent of ids) await remove(lone, parent);
+    expect(await left()).toBe(2); // Ida still hangs from them
+    await remove(made.body.person.id, ids[0]!);
+    expect(await left()).toBe(1);
+    await remove(made.body.person.id, ids[1]!);
+    expect(await left()).toBe(0);
+  });
+
   it('a Member who is the person is refused too (descendants only, as before)', async () => {
     const res = await as('member', 'POST', `/api/people/${f.person.marcus}/siblings`, sibling('Nope'));
     expect(res.status).toBe(403);

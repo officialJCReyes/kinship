@@ -428,6 +428,56 @@ export interface SiblingResponse {
   warnings: ApiWarning[];
 }
 
+/**
+ * Body of POST /api/people/:id/replacement (ADR 0048): the real person an unknown parent (`:id`, a placeholder) turns out to be.
+ * `unionId` names the relationship of that person the children join; it is one of the preview's `choices`.
+ */
+export interface ReplacementRequest {
+  personId: string;
+  unionId?: string;
+}
+/** Response of POST /api/people/:id/replacement. `removed` lists the unknown parents that are gone. */
+export interface ReplacementResponse {
+  person: Person;
+  children: LinkableChild[];
+  removed: Person[];
+  warnings: ApiWarning[];
+}
+/** A relationship of the real person the children could join. */
+export interface ReplacementChoice {
+  union: Union;
+  partner: Person;
+}
+/** What happens to one relationship of the unknown parent. It always goes; its children are in `target` or a new one. */
+export interface ReplacementRelationship {
+  /** `joined`: the children join `target`. `created`: a new relationship takes over the status and dates of `from`. */
+  outcome: 'joined' | 'created';
+  from: Union;
+  /** The other parent in it now. */
+  other: Person;
+  /** The children's other parent afterwards: `other`, unless a chosen relationship replaces them too. */
+  partner: Person;
+  target: Union | null;
+  /** `from` had a status other than Unknown, or a date, and the children join a relationship with its own: these are lost. */
+  detailsLost: boolean;
+}
+/**
+ * Response of GET /api/people/:id/replacement?personId=&unionId=: what replacing would do. Nothing is saved. With a `refusal`,
+ * the POST would answer that code, and `removed`, `labels` and `warnings` are empty.
+ */
+export interface ReplacementPreview {
+  person: Person;
+  children: LinkableChild[];
+  relationships: ReplacementRelationship[];
+  /** Relationships that may be named as `unionId`. With `union_ambiguous` as the refusal, one has to be. */
+  choices: ReplacementChoice[];
+  removed: Person[];
+  /** Custom labels that move to the real person. */
+  labels: number;
+  warnings: ApiWarning[];
+  refusal: { code: PeopleErrorCode; childId?: string } | null;
+}
+
 /** Error codes for people, relationships and the tree. Every one has an `error.<code>` message. */
 export const PEOPLE_ERROR_CODES = [
   'forbidden',
@@ -468,6 +518,8 @@ export const PEOPLE_ERROR_CODES = [
   'sibling_needs_parent',
   'placeholder_needs_name',
   'child_not_linkable',
+  'not_a_placeholder',
+  'placeholder_has_parents',
 ] as const;
 export type PeopleErrorCode = (typeof PEOPLE_ERROR_CODES)[number];
 
@@ -500,6 +552,8 @@ export const PEOPLE_ROUTES = [
   { method: 'DELETE', path: '/api/people/:id/parents/:parentId', access: 'admin' },
   { method: 'PATCH', path: '/api/people/:id/parents/:kind', access: 'admin' },
   { method: 'GET', path: '/api/people/:id/linkable-children', access: 'admin' },
+  { method: 'GET', path: '/api/people/:id/replacement', access: 'admin' },
+  { method: 'POST', path: '/api/people/:id/replacement', access: 'admin' },
   { method: 'POST', path: '/api/unions', access: 'admin' },
   { method: 'GET', path: '/api/unions/:id', access: 'signed-in' },
   { method: 'PATCH', path: '/api/unions/:id', access: 'admin-or-own-union' },

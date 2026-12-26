@@ -457,6 +457,39 @@ function cases(): Case[] {
         };
       },
     },
+    ...(['GET', 'POST'] as const).map((method) => ({
+      // Row-level security keeps the part only an admin may do: a child's link moving to another parent. (The preview really
+      // makes the change and rolls it back, so it needs the same rights.)
+      name: `${method} /api/people/:id/replacement`,
+      allowed: ADMINS,
+      prepare: async () => {
+        const unknown = (
+          await sql<{ id: string }>`
+            insert into people (given_name, surname, gender, is_placeholder) values ('', '', 'female', true) returning id`.execute(
+            t.owner,
+          )
+        ).rows[0]!.id;
+        const child = await insertPersonRow(t.owner, 'Peter', 'Hale');
+        await sql`insert into person_parents (child_id, parent_id) values (${child}, ${unknown})`.execute(t.owner);
+        const url = `/api/people/${unknown}/replacement`;
+        return {
+          request:
+            method === 'GET'
+              ? { method, url: `${url}?personId=${f.person.rosa}` }
+              : { method, url, payload: { personId: f.person.rosa } },
+          sql: (u: string | null) =>
+            attempt(u, async (trx) =>
+              Number(
+                (
+                  await sql`update person_parents set parent_id = ${f.person.rosa} where child_id = ${child}`.execute(
+                    trx,
+                  )
+                ).numAffectedRows ?? 0n,
+              ),
+            ),
+        };
+      },
+    })),
     {
       // Admins only in the API. The rows it reads are readable by every account (they are on every profile), so the
       // database side of the rule is its admin check, which is what the API asks.
