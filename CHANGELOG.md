@@ -2,6 +2,33 @@
 
 All notable changes to KinShip are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0-rc.1] - 2026-12-26
+
+Release candidate of 0.4.0. Back up first and read [UPGRADE.md](https://github.com/officialJCReyes/kinship/blob/main/UPGRADE.md). **Every SuperAdmin sets up two-step sign-in straight after the update, and your own `compose.yml` needs one edit (the database healthcheck).**
+
+### What 0.4.0-rc.1 adds
+
+- Two-step sign-in: every SuperAdmin now signs in with a password and a code from an authenticator app, with ten recovery codes for a lost phone.
+- Email, optional: set up Resend or your own mail server, and invitations, password resets and a "password changed" notice go out by email. Admin has a new Storage & email tab with a test button, and an Emails tab where you can change the wording.
+- Single sign-on, optional: sign in through an OpenID Connect provider such as Authentik, with roles from its groups if you want them.
+- A bell in the header for birthdays, remembrance days and, for SuperAdmins, new versions. Each person chooses their own reminders in My settings, and a weekly digest by email can be turned on.
+- Tag more people in a photo, and choose the part of a profile photo that shows in the round picture.
+- Keep where a photo was taken, only if you say so. It is off by default, rounded to about 1 km, seen only by the uploader and admins, and never kept for a photo of a living person who may be under 18.
+- The person panel says who someone is to you, shows born and died lines with ages, and has a View family button and a More menu. For people who have died and for adults it links to a FamilySearch search.
+- When an unknown parent turns out to be someone already on the tree, admins can put that person in their place with "This is someone on the tree".
+- A Deployment page in the account menu shows how this install is set up (for SuperAdmins).
+
+### Changed
+
+- Many wrong passwords now slow an account's sign-in down instead of locking its owner out.
+- An admin's new set-password link replaces the one that was still open.
+
+### Fixed
+
+- The database no longer restarts when its health check runs out of time on a slow machine. This needs the `compose.yml` edit in UPGRADE.md.
+- Dialogs fit on a narrow phone screen, with larger Close buttons.
+- The choice about checking for updates made during setup is saved.
+
 ## [0.3.0] - 2026-11-24
 
 **KinShip 0.3.0, "See the family".** New charts, a relationship finder, search, photos, account management and Restore from the app. **It changes the database (migrations 0017 to 0024) and some defaults: back up first and read [UPGRADE.md](https://github.com/officialJCReyes/kinship/blob/main/UPGRADE.md) before updating from 0.2.1.** Photos need a file key and a `./data/files` folder. From a 0.3.0 release candidate it is an image update.

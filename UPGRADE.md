@@ -2,7 +2,15 @@
 
 Notes for upgrading from one release to the next, newest first. Read the section for the version you are moving to. The release process requires a section here for any release with a breaking change.
 
-## Unreleased (will become 0.4.0)
+## 0.4.0-rc.1
+
+**0.4.0 changes the database (migrations 0025 to 0035). Back up first** (Admin → Backups), then:
+
+1. **Edit the database healthcheck** in your own `compose.yml` (the next section).
+2. Change `KINSHIP_VERSION` in `.env` and run `docker compose pull && docker compose up -d`. From 0.3.0 the first start writes the safety copy `data/backups/pre-upgrade-0024-to-0035.tar.enc`.
+3. **Every SuperAdmin signs in and sets up two-step sign-in straight away** (the section after it).
+
+Email and single sign-on are optional and stay off until you set them up. If you are on 0.2.1 or older, read the 0.3.0 section below as well: photos need a key and a folder. The safety copy is then named after the schema you start from (`pre-upgrade-0016-to-0035.tar.enc` from 0.2.1).
 
 ### Edit your compose.yml: the database healthcheck
 
@@ -29,6 +37,18 @@ The new one (or copy the new `compose.yml` from the release, if you have not cha
 ```
 
 **Why:** the old check ran `pg_isready` through a shell. On a slow or busy machine (a Raspberry Pi, a NAS) a check can run out of time; Docker then stops the shell, the `pg_isready` it started is left behind, and when that ends Postgres takes it for a crashed part of itself: it **ends every open connection and restarts** (the database log says `untracked child process ... exited with exit code 2`). Requests in progress fail, and nothing is lost. The new check runs `pg_isready` directly and lets it give up after 3 seconds, before Docker would stop it. Make the change when you change `KINSHIP_VERSION`; `docker compose pull && docker compose up -d` picks up both. A `compose.override.yml` or your own compose file with a `pg_isready` healthcheck needs the same change.
+
+### Two-step sign-in for every SuperAdmin: set it up straight after upgrading (migrations 0029 and 0030)
+
+From 0.4.0 every SuperAdmin signs in with their password **and** a 6-digit code from an authenticator app (see "Two-step sign-in for SuperAdmins" in INSTALL.md). Other roles are not affected.
+
+- **Do this first:** right after the upgrade, every SuperAdmin signs in and sets up the authenticator app, and saves the ten recovery codes it shows once. **Until they do, their password alone reaches that setup page**, and whoever finishes it first owns the second step. **Admin → Users** lists the SuperAdmins who have not done it yet.
+- **SuperAdmins signed in at the upgrade** are sent to that setup page (their sessions move to it and end within 10 minutes). Everyone else stays signed in.
+- **A SuperAdmin who loses their phone and their recovery codes:** `docker compose exec api kinship reset-totp <email>`, then they sign in and set it up again at once.
+- **Restoring a backup from before 0.4.0** brings its SuperAdmins back without two-step sign-in; they set it up again at their next sign-in.
+- **The authenticator secrets are stored in the database**, like the password hashes (ADR 0043 explains why). KinShip's backups are encrypted; a database dump you make by hand is not, so protect it like your `.env`.
+
+Migration 0029 only adds: two tables (`user_totp`, `user_recovery_codes`), a `stage` for each session, and new database functions. It also removes an old form of an internal email function that nothing has used since 0028 (#302). Migration 0030 only adds database functions, for **My settings → Two-step sign-in** (new recovery codes, and setting up a new authenticator without losing the old one until the new one works). To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0035.tar.enc` from 0.3.0).
 
 ### Where a photo was taken: migration 0035 (nothing to do)
 
@@ -67,18 +87,6 @@ The new one (or copy the new `compose.yml` from the release, if you have not cha
 - **Restoring a backup from before 0.4.0** brings back no provider links; each person is linked again by verified email at their first sign-in through the provider.
 
 Migration 0031 only adds: two tables (`user_identities`, a person's link to the provider, and `account_events`, what the provider changed, kept a year), how each session was signed in (`sessions.auth_method`; every session at the upgrade is a password one), and database functions. One column becomes optional: `users.password_hash`, since an account made through the provider has no KinShip password. No row changes. Two internal functions change: a session that is already signed in can no longer start setting up an authenticator without a code (only **My settings → Set up a new authenticator** can, which asks for one), and the sessions of a new SuperAdmin made through the provider are not sent to the code step. Migration 0032 only adds database functions (for Admin → Users and the provider's change list) and changes one: with group roles on, an admin cannot change the role of an account the provider's groups set. Without group roles it works exactly as before. To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (`pre-upgrade-0024-to-0035.tar.enc` from 0.3.0).
-
-### Two-step sign-in for every SuperAdmin: set it up straight after upgrading (migrations 0029 and 0030)
-
-From 0.4.0 every SuperAdmin signs in with their password **and** a 6-digit code from an authenticator app (see "Two-step sign-in for SuperAdmins" in INSTALL.md). Other roles are not affected.
-
-- **Do this first:** right after the upgrade, every SuperAdmin signs in and sets up the authenticator app, and saves the ten recovery codes it shows once. **Until they do, their password alone reaches that setup page**, and whoever finishes it first owns the second step. **Admin → Users** lists the SuperAdmins who have not done it yet.
-- **SuperAdmins signed in at the upgrade** are sent to that setup page (their sessions move to it and end within 10 minutes). Everyone else stays signed in.
-- **A SuperAdmin who loses their phone and their recovery codes:** `docker compose exec api kinship reset-totp <email>`, then they sign in and set it up again at once.
-- **Restoring a backup from before 0.4.0** brings its SuperAdmins back without two-step sign-in; they set it up again at their next sign-in.
-- **The authenticator secrets are stored in the database**, like the password hashes (ADR 0043 explains why). KinShip's backups are encrypted; a database dump you make by hand is not, so protect it like your `.env`.
-
-Migration 0029 only adds: two tables (`user_totp`, `user_recovery_codes`), a `stage` for each session, and new database functions. It also removes an old form of an internal email function that nothing has used since 0028 (#302). Migration 0030 only adds database functions, for **My settings → Two-step sign-in** (new recovery codes, and setting up a new authenticator without losing the old one until the new one works). To go back to 0.3.0, restore the safety copy the first start of 0.4.0 makes (see the single sign-on section above for its name).
 
 ### Database: migration 0028 adds what the email flows need (nothing to do)
 
